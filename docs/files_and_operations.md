@@ -60,6 +60,14 @@ synchronizes the configuration source, and the runtime reconciles the profile's
 writable state when it starts. A reintroduced key stops that start and names its
 review record.
 
+Reconciliation keeps living values, so a changed tracked default does not
+change a profile that already has a living set. `iii config sync --profile
+<profile>` lists the living values that differ from the tracked default, and
+`--mode defaults` writes the default's values (all, or those named with
+`--parameter`) into the living default set after saving the replaced set as a
+`snapshots/pre_sync_*.yaml` snapshot. `iii deploy dev --parameters defaults`
+does the same after a deployment.
+
 ## Common Operations
 
 ### Add A New Managed Parameter

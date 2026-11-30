@@ -34,7 +34,13 @@ POSE_RELAY_DEFAULTS = {
     "/opti_track/pose_relay/send_origin": True,
     "/opti_track/pose_relay/origin_latitude_deg": 55.3672,
     "/opti_track/pose_relay/origin_longitude_deg": 10.431,
-    "/opti_track/pose_relay/origin_altitude_m": 20.0,
+    "/opti_track/pose_relay/body_alignment_roll_deg": 0.0,
+    "/opti_track/pose_relay/body_alignment_pitch_deg": 0.0,
+    "/opti_track/pose_relay/body_alignment_yaw_deg": 0.0,
+}
+# The real family's tracked default carries the aircraft's Motive rigid body id.
+REAL_FAMILY_POSE_RELAY_DEFAULTS = POSE_RELAY_DEFAULTS | {
+    "/opti_track/pose_relay/rigid_body_id": 10,
 }
 
 
@@ -229,7 +235,9 @@ def test_opti_track_seeds_an_independent_developer_selector(monkeypatch, tmp_pat
     # The real aircraft's living selector is untouched by lab work.
     assert not (config / "parameter_sets" / "real").exists()
     parameters = _active_parameters(parameter_file)
-    assert {name: parameters[name] for name in POSE_RELAY_DEFAULTS} == POSE_RELAY_DEFAULTS
+    assert {
+        name: parameters[name] for name in POSE_RELAY_DEFAULTS
+    } == REAL_FAMILY_POSE_RELAY_DEFAULTS
 
 
 def test_reserved_profile_is_refused_before_any_state_is_written(monkeypatch, tmp_path):
@@ -265,7 +273,8 @@ def test_profiles_bound_to_the_reserved_contract_gain_the_pose_relay_defaults(
     assert seed_runtime_configuration(profile_name)
 
     after = _active_parameters(tracked)
-    assert {name: after[name] for name in POSE_RELAY_DEFAULTS} == POSE_RELAY_DEFAULTS
+    expected = REAL_FAMILY_POSE_RELAY_DEFAULTS if profile_name == "real" else POSE_RELAY_DEFAULTS
+    assert {name: after[name] for name in POSE_RELAY_DEFAULTS} == expected
     assert {name: value for name, value in after.items() if name in before} == before
     state = json.loads(
         (tmp_path / "iii_drone" / "state" / profile_name / "contract.json").read_text()

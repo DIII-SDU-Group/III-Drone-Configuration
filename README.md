@@ -97,9 +97,10 @@ no cable: the control, mission, and runtime stack runs without the payload,
 perception, and corridor parts, and PX4 takes its pose from motion capture
 through the pose relay. The relay reads the boot-only
 `/opti_track/pose_relay/*` parameters, which are present in both parameter
-families; set `/opti_track/pose_relay/rigid_body_id` (default `-1`, unset) in
-the `opti_track` selector scope before flying. While it is unset the relay stays
-up but never becomes ready.
+families. `/opti_track/pose_relay/rigid_body_id` is the aircraft's Motive ID:
+10 in the real family's tracked default (the schema default `-1` is unset);
+override it in the `opti_track` selector scope for another rigid body. While it
+is unset the relay stays up but never becomes ready.
 
 At runtime every bootable developer profile is reconciled into
 `$CONFIG_BASE_DIR/iii_drone`. The Pi uses its normal writable

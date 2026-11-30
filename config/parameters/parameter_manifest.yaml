@@ -1379,7 +1379,7 @@ opti_track:
       type: bool
       value: true
       constant: true
-      description: Whether the pose relay sets PX4's global origin to origin_latitude_deg, origin_longitude_deg and origin_altitude_m, giving the motion-capture frame a global reference without GPS.
+      description: Whether the pose relay sets PX4's global origin to origin_latitude_deg and origin_longitude_deg at altitude 0 m, giving the motion-capture frame a global reference without GPS. The altitude is always 0 because PX4 fuses vision height as an absolute altitude, so any other origin altitude would offset every PX4 height.
     origin_latitude_deg:
       type: float
       value: 55.3672
@@ -1394,10 +1394,24 @@ opti_track:
       max: 180.0
       constant: true
       description: Longitude (deg) of the global origin the pose relay sets in PX4 when send_origin is true.
-    origin_altitude_m:
+    body_alignment_roll_deg:
       type: float
-      value: 20.0
-      min: -500.0
-      max: 9000.0
+      value: 0.0
+      min: -180.0
+      max: 180.0
       constant: true
-      description: Altitude (m above mean sea level) of the global origin the pose relay sets in PX4 when send_origin is true.
+      description: Roll (Z-Y-X, deg) of the rotation from the OptiTrack rigid body's axes to the flight controller's, applied by the pose relay to every pose. Set by the body-alignment calibration (opti_track profile only); 0 when the rigid body's axes are the flight controller's.
+    body_alignment_pitch_deg:
+      type: float
+      value: 0.0
+      min: -90.0
+      max: 90.0
+      constant: true
+      description: Pitch (Z-Y-X, deg) of the rotation from the OptiTrack rigid body's axes to the flight controller's, applied by the pose relay to every pose. Set by the body-alignment calibration (opti_track profile only).
+    body_alignment_yaw_deg:
+      type: float
+      value: 0.0
+      min: -180.0
+      max: 180.0
+      constant: true
+      description: Yaw (Z-Y-X, deg) of the rotation from the OptiTrack rigid body's axes to the flight controller's, applied by the pose relay to every pose. Set by the body-alignment calibration (opti_track profile only); 90 when the aircraft's nose is along the rigid body's right-hand axis.

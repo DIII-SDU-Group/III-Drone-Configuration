@@ -234,7 +234,7 @@ def test_sim_mapper_fov_acceptance_matches_simulated_mmwave_sensor():
 @pytest.mark.parametrize(
     ("fallback_name", "expected_grace_s"),
     [
-        ("parameter_sets/real/tracked/default.yaml", 0.5),
+        ("parameter_sets/real/tracked/default.yaml", 5.0),
         ("parameter_sets/sim/tracked/default.yaml", 5.0),
     ],
 )

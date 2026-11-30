@@ -38,7 +38,7 @@ def test_cable_takeoff_pose_norm_threshold_is_profile_scoped_and_consistent():
             (CONFIG / "parameter_sets" / profile / "tracked" / "default.yaml").read_text()
         )["/**"]["ros__parameters"]
         profile_values[profile] = values[PARAMETER]
-    assert profile_values == {"sim": 0.15, "real": 0.10}
+    assert profile_values == {"sim": 0.15, "real": 0.15}
 
     controller = (CORE / "src/control/maneuver_controller_node/maneuver_controller_node.cpp").read_text()
     assert f'DeclareParameter("{PARAMETER}"' in controller
@@ -99,7 +99,7 @@ def test_source_configuration_contract_authenticates_updated_cable_takeoff_value
         "tracked_defaults/real/default.yaml",
         "tracked_defaults/sim/default.yaml",
     }
-    for profile, expected in (("real", 0.10), ("sim", 0.15)):
+    for profile, expected in (("real", 0.15), ("sim", 0.15)):
         tracked_set = result.contract.default_set(profile)
         values = yaml.safe_load((root / tracked_set.path).read_text())["/**"]["ros__parameters"]
         assert values[PARAMETER] == expected

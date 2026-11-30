@@ -329,7 +329,9 @@
     /opti_track/pose_relay/send_origin: true
     /opti_track/pose_relay/origin_latitude_deg: 55.3672
     /opti_track/pose_relay/origin_longitude_deg: 10.4310
-    /opti_track/pose_relay/origin_altitude_m: 20.0
+    /opti_track/pose_relay/body_alignment_roll_deg: 0.0
+    /opti_track/pose_relay/body_alignment_pitch_deg: 0.0
+    /opti_track/pose_relay/body_alignment_yaw_deg: 0.0
 sensor:
   cable_camera:
     usb_cam:

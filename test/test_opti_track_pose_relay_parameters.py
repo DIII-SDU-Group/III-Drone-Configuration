@@ -24,7 +24,9 @@ EXPECTED = {
     "send_origin": {"type": "bool", "value": True},
     "origin_latitude_deg": {"type": "float", "value": 55.3672, "min": -90.0, "max": 90.0},
     "origin_longitude_deg": {"type": "float", "value": 10.431, "min": -180.0, "max": 180.0},
-    "origin_altitude_m": {"type": "float", "value": 20.0, "min": -500.0, "max": 9000.0},
+    "body_alignment_roll_deg": {"type": "float", "value": 0.0, "min": -180.0, "max": 180.0},
+    "body_alignment_pitch_deg": {"type": "float", "value": 0.0, "min": -90.0, "max": 90.0},
+    "body_alignment_yaw_deg": {"type": "float", "value": 0.0, "min": -180.0, "max": 180.0},
 }
 
 
@@ -64,7 +66,9 @@ def test_tracked_defaults_carry_the_schema_defaults_and_validate(profile):
         name[len(PREFIX):]: value
         for name, value in values.items()
         if name.startswith(PREFIX)
-    } == {name: expected["value"] for name, expected in EXPECTED.items()}
+    } == {
+        name: expected["value"] for name, expected in EXPECTED.items()
+    } | ({"rigid_body_id": 10} if profile == "real" else {})  # the aircraft's Motive id
     assert _validate_candidates(values, entries) == (True, ())
 
 
