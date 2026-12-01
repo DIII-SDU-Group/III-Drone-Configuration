@@ -1003,10 +1003,10 @@ payload:
       min: 1
 mission:
   rosbag_recorder:
-    artifact_root:
+    flight_data_root:
       type: string
-      value: /home/iii/ws/runtime_logs/rosbags
-      description: Root directory for all manual and mission rosbag recordings. On the persistent workspace disk, so recordings survive reboots (/tmp is emptied at boot).
+      value: /home/iii/ws/flight-data
+      description: The per-profile flight data tree; recordings go to <flight_data_root>/<runtime profile>/rosbags. On the persistent workspace disk, so recordings survive reboots (/tmp is emptied at boot).
       constant: true
     retention_max_bytes:
       type: int
