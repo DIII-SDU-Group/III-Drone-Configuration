@@ -790,3 +790,101 @@ def test_startup_reconciliation_waits_for_a_concurrent_one(tmp_path: Path):
         assert not done.wait(0.5)
     worker.join(10)
     assert done.is_set()
+
+
+_RETIRED_NODE = {
+    "flight_data_root": {
+        "type": "string",
+        "value": "/home/iii/ws/flight-data",
+        "constant": True,
+    },
+    "retention_max_bytes": {
+        "type": "int",
+        "value": 10000000000,
+        "min": 0,
+        "constant": True,
+    },
+}
+
+
+def _contract_with_mission_node(tmp_path: Path, name: str, *, present: bool) -> Path:
+    """A contract with or without a whole mission node's parameters."""
+
+    root = _contract(tmp_path, name)
+    schema_path = root / "schema/parameter_manifest.yaml"
+    schema = yaml.safe_load(schema_path.read_text(encoding="utf-8"))
+    schema["mission"].pop("retired_node", None)
+    if present:
+        schema["mission"]["retired_node"] = dict(_RETIRED_NODE)
+    schema_path.write_text(yaml.safe_dump(schema, sort_keys=False), encoding="utf-8")
+    for profile in ("real", "sim"):
+        default_path = root / f"tracked_defaults/{profile}/default.yaml"
+        value = yaml.safe_load(default_path.read_text(encoding="utf-8"))
+        parameters = value["/**"]["ros__parameters"]
+        for key, entry in _RETIRED_NODE.items():
+            parameters.pop(f"/mission/retired_node/{key}", None)
+            if present:
+                parameters[f"/mission/retired_node/{key}"] = entry["value"]
+        default_path.write_text(
+            yaml.safe_dump(value, sort_keys=False), encoding="utf-8"
+        )
+    _rewrite_manifest(root)
+    return root
+
+
+def test_developer_startup_retires_a_node_removed_from_the_package(tmp_path: Path):
+    # A Pi keeps living parameters bound to the package it last ran. A new
+    # package that drops a node's parameters (the deleted Mission rosbag
+    # recorder) must retire them on the next startup reconciliation, keep
+    # every other living value, and record the retired values in a shadow.
+    old = _contract_with_mission_node(tmp_path, "old", present=True)
+    new = _contract_with_mission_node(tmp_path, "new", present=False)
+    state = tmp_path / "state"
+    operations = tmp_path / "operations"
+
+    def startup(contract: Path):
+        return reconcile_simulation_startup(
+            immutable_root=contract,
+            writable_state_root=state,
+            operations_root=operations,
+            runtime_profile="opti_track",
+            target_id="opti_track",
+            release_id=_manifest(contract),
+        )
+
+    assert startup(old).status == "complete"
+    living = state / "parameter_sets/opti_track/tracked/default.yaml"
+    _set_value(living, "/mission/retired_node/flight_data_root", "/data/flights")
+    _set_value(living, "/control/dt", 0.3)
+
+    result = startup(new)
+
+    assert result.status == "complete"
+    parameters = yaml.safe_load(living.read_text())["/**"]["ros__parameters"]
+    assert not [name for name in parameters if name.startswith("/mission/retired_node/")]
+    assert parameters["/control/dt"] == 0.3
+    binding = json.loads((state / "state/opti_track/contract.json").read_text())
+    assert binding["manifest_id"] == _manifest(new)
+    (shadow,) = [
+        json.loads(path.read_text())
+        for path in state.glob("shadows/opti_track/**/*.json")
+    ]
+    assert shadow["retired_by_manifest_id"] == _manifest(new)
+    assert shadow["entries"]["/mission/retired_node/flight_data_root"]["value"] == (
+        "/data/flights"
+    )
+    assert shadow["entries"]["/mission/retired_node/retention_max_bytes"]["value"] == (
+        10000000000
+    )
+
+    before = {
+        path.relative_to(state).as_posix(): path.read_bytes()
+        for path in state.rglob("*")
+        if path.is_file()
+    }
+    assert startup(new).status == "complete"
+    assert {
+        path.relative_to(state).as_posix(): path.read_bytes()
+        for path in state.rglob("*")
+        if path.is_file()
+    } == before

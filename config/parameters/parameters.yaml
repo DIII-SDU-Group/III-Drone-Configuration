@@ -1002,39 +1002,6 @@ payload:
       value: 10
       min: 1
 mission:
-  rosbag_recorder:
-    flight_data_root:
-      type: string
-      value: /home/iii/ws/flight-data
-      description: The per-profile flight data tree; recordings go to <flight_data_root>/<runtime profile>/rosbags. On the persistent workspace disk, so recordings survive reboots (/tmp is emptied at boot).
-      constant: true
-    retention_max_bytes:
-      type: int
-      value: 10000000000
-      min: 0
-      description: The recorder keeps the newest recordings within this many bytes and removes older ones; the active recording is never removed. 0 keeps everything.
-      constant: true
-    exclude_topic_types:
-      type: string
-      value: sensor_msgs/msg/Image,sensor_msgs/msg/CompressedImage
-      description: Comma-separated message types left out of every recording (image streams are too large; everything else is recorded).
-      constant: true
-    exclude_regex:
-      type: string
-      value: (/compressed|/compressedDepth|/theora|/zstd)$
-      description: Topics matching this regular expression are left out of every recording (image_transport sub-topics). Empty records them.
-      constant: true
-    storage_preset_profile:
-      type: string
-      value: zstd_fast
-      description: MCAP storage preset for every recording (none, fastwrite, zstd_fast, zstd_small). zstd_fast compresses chunks; an all-topics soak recording is about 5x smaller.
-      constant: true
-    max_bag_duration_s:
-      type: int
-      value: 3600
-      min: 0
-      description: Split each recording into files of at most this many seconds; closed files are complete even if the recorder stops. 0 writes one file.
-      constant: true
   use_nans_when_hovering:
     type: bool
     value: true
