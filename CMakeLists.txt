@@ -403,4 +403,25 @@ if(BUILD_TESTING)
     test_python_install_layout
     "${PROJECT_SOURCE_DIR}/test/test_install_layout.py"
   )
+
+  ament_add_pytest_test(
+    test_python_reconciliation
+    "${PROJECT_SOURCE_DIR}/test/test_reconciliation.py"
+    APPEND_ENV
+      PYTHONPATH=${PROJECT_SOURCE_DIR}:${CMAKE_CURRENT_BINARY_DIR}:$ENV{PYTHONPATH}
+  )
+
+  ament_add_pytest_test(
+    test_python_tuning
+    "${PROJECT_SOURCE_DIR}/test/test_tuning.py"
+    APPEND_ENV
+      PYTHONPATH=${PROJECT_SOURCE_DIR}:${CMAKE_CURRENT_BINARY_DIR}:$ENV{PYTHONPATH}
+  )
+
+  ament_add_pytest_test(
+    test_python_cable_takeoff_pose_contract
+    "${PROJECT_SOURCE_DIR}/test/test_cable_takeoff_pose_contract.py"
+    APPEND_ENV
+      PYTHONPATH=${PROJECT_SOURCE_DIR}:${CMAKE_CURRENT_BINARY_DIR}:$ENV{PYTHONPATH}
+  )
 endif()
