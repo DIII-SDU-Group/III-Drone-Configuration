@@ -235,7 +235,9 @@
     /inspection_demo/pylon_structure_extent_m: 2.0
     /inspection_demo/max_pylon_powerline_direction_mismatch_rad: 0.35
     /inspection_demo/pylon_span_margin_m: 0.5
-    /inspection_demo/battery_topic_timeout_s: 2.0
+    # The charger/gripper board sends one status frame per second (expected,
+    # 2026-12-03), so the battery reading is fresh for about three frames.
+    /inspection_demo/battery_topic_timeout_s: 3.5
     /inspection_demo/battery_check_retry_count: 3
     /inspection_demo/battery_check_retry_interval_s: 0.2
     /inspection_demo/battery_voltage_threshold_v: 22.6
