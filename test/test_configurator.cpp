@@ -13,6 +13,7 @@
 #include <rclcpp_lifecycle/lifecycle_node.hpp>
 
 #include <unistd.h>
+#include "ros_test_isolation.hpp"
 
 using iii_drone::configuration::Configurator;
 using iii_drone::configuration::configuration_entry_t;
@@ -24,7 +25,7 @@ protected:
     {
         setenv("III_DRONE_SCHEMA_FILE", TEST_SCHEMA_FILE, 1);
         if (!rclcpp::ok()) {
-            rclcpp::init(0, nullptr);
+            iii_drone_test::IsolatedInit();
         }
     }
 
@@ -55,7 +56,7 @@ TYPED_TEST_SUITE(ConfiguratorTypedTest, ConfiguratorNodeTypes);
 TEST(ConfiguratorPathResolutionTest, IgnoresWorkspaceSourceAndWritableSchemaShadow)
 {
     if (!rclcpp::ok()) {
-        rclcpp::init(0, nullptr);
+        iii_drone_test::IsolatedInit();
     }
 
     const char * previous_schema_file = std::getenv("III_DRONE_SCHEMA_FILE");

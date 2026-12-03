@@ -53,4 +53,7 @@ if __name__ == '__main__':
             print('Running with ROS_DOMAIN_ID {}'.format(domain_id))
             os.environ['ROS_DOMAIN_ID'] = str(domain_id)
             os.environ['ROS_AUTOMATIC_DISCOVERY_RANGE'] = 'LOCALHOST'
+            # Tests that would isolate themselves when run directly
+            # (test/ros_test_isolation.hpp) keep this domain.
+            os.environ['III_ROS_TEST_DOMAIN_ISOLATED'] = '1'
         sys.exit(ament_cmake_test.main())
