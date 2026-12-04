@@ -5,6 +5,7 @@
     /perception/hough_transformer/canny_ratio: 4
     /perception/hough_transformer/canny_kernel_size: 3
     /perception/hough_transformer/n_lines_include: 8
+    /perception/hough_transformer/image_transport: raw
     /perception/pl_dir_computer/kf_r: 0.999
     /perception/pl_dir_computer/kf_q: 0.001
     /perception/pl_dir_computer/odometry_callback_period_ms: 25
@@ -13,13 +14,13 @@
     /perception/pl_mapper/alive_cnt_low_thresh: 0
     /perception/pl_mapper/alive_cnt_high_thresh: 60
     /perception/pl_mapper/alive_cnt_ceiling: 150
-    /perception/pl_mapper/min_point_dist: 0.5
+    /perception/pl_mapper/min_point_dist: 0.25
     /perception/pl_mapper/max_point_dist: 20.0
     /perception/pl_mapper/view_cone_slope: 0.7
-    /perception/pl_mapper/strict_min_point_dist: 1.0
+    /perception/pl_mapper/strict_min_point_dist: 0.5
     /perception/pl_mapper/strict_max_point_dist: 18.0
     /perception/pl_mapper/strict_view_cone_slope: 0.75
-    /perception/pl_mapper/matching_line_max_dist: 3.0
+    /perception/pl_mapper/matching_line_max_dist: 2.0
     /perception/pl_mapper/predict_callback_period_ms: 25
     /perception/pl_mapper/max_lines: 10
     /perception/pl_mapper/use_inter_line_positions: true
@@ -38,7 +39,7 @@
     /control/maneuver_controller/maneuver_start_timeout_s: 1.0
     /control/maneuver_controller/maneuver_queue_size: 5
     /control/maneuver_controller/maneuver_execution_period_ms: 50
-    /control/maneuver_controller/reference_stream_timeout_ms: 500
+    /control/maneuver_controller/reference_stream_timeout_ms: 1500
     /control/maneuver_controller/reference_callback_provider_publish_period_ms: 100
     /control/maneuver_controller/maneuver_completion_token_acquisition_timeout_s: 0.1
     /control/maneuver_controller/use_nans_when_hovering: true
@@ -46,6 +47,11 @@
     /control/maneuver_controller/hover_by_object_max_euc_dist: 0.25
     /control/maneuver_controller/hover_on_cable_default_z_velocity: 0.1
     /control/maneuver_controller/hover_on_cable_default_yaw_rate: 0.0
+    /control/maneuver_controller/cable_push_takeoff_request_acceleration: 0.2
+    /control/maneuver_controller/cable_push_jerk: 1.0
+    /control/maneuver_controller/cable_push_start_timeout_s: 8.0
+    /control/maneuver_controller/cable_push_thrust_over_hover: 1.3
+    /control/maneuver_controller/cable_push_max_thrust: 0.95
     /control/maneuver_controller/maneuver_wait_for_execute_poll_ms: 100
     /control/maneuver_controller/maneuver_evaluate_done_poll_ms: 50
     /control/maneuver_controller/reached_position_euclidean_distance_threshold: 0.1
@@ -56,39 +62,44 @@
     /control/maneuver_controller/controlled_cancel_max_jerk_m_s3: 1.0
     /control/maneuver_controller/controlled_cancel_max_yaw_deceleration_rad_s2: 0.75
     /control/maneuver_controller/controlled_cancel_max_yaw_jerk_rad_s3: 1.5
-    /control/maneuver_controller/controlled_cancel_velocity_threshold_m_s: 0.08
+    /control/maneuver_controller/controlled_cancel_velocity_threshold_m_s: 0.25
     /control/maneuver_controller/controlled_cancel_yaw_rate_threshold_rad_s: 0.08
     /control/maneuver_controller/controlled_cancel_settle_time_s: 0.2
     /control/maneuver_controller/cable_landing_min_z_distance: 1.0
     /control/maneuver_controller/cable_landing_max_z_distance: 2.0
-    /control/maneuver_controller/cable_landing_max_initial_distance_error: 0.25
+    /control/maneuver_controller/cable_landing_max_initial_distance_error: 0.5
     /control/maneuver_controller/cable_landing_max_initial_yaw_error: 0.314159265
     /control/maneuver_controller/cable_landing_safety_zone_radius: 0.5
     /control/maneuver_controller/cable_landing_safety_margin_max_xy_position_error: 0.1
     /control/maneuver_controller/cable_landing_safety_margin_max_xy_velocity: 0.5
     /control/maneuver_controller/cable_landing_safety_margin_max_yaw_error: 0.314159265
     /control/maneuver_controller/cable_landing_safety_margin_max_yaw_rate: 1.570796327
-    /control/maneuver_controller/cable_landing_safety_margin_max_negative_vertical_distance: 0.05
+    /control/maneuver_controller/cable_landing_safety_margin_max_negative_vertical_distance: 0.1
     /control/maneuver_controller/cable_landing_safety_margin_cone_slope: 1.0
     /control/maneuver_controller/cable_landing_safety_margin_cone_tolerance: 0.05
-    /control/maneuver_controller/cable_landing_gripper_v_gate_apex_z: -0.06
+    /control/maneuver_controller/cable_landing_gripper_v_gate_apex_z: -0.1
     /control/maneuver_controller/cable_landing_gripper_v_gate_reference_z: 0.03
-    /control/maneuver_controller/cable_landing_gripper_v_gate_half_width_at_reference_z: 0.08
+    /control/maneuver_controller/cable_landing_gripper_v_gate_half_width_at_reference_z: 0.1
     /control/maneuver_controller/cable_landing_gripper_v_gate_center_y: 0.0
-    /control/maneuver_controller/cable_landing_gripper_v_gate_violation_grace_s: 0.0
+    /control/maneuver_controller/cable_landing_gripper_v_gate_violation_grace_s: 0.3
+    /control/maneuver_controller/cable_landing_gripper_capture_z: 0.03
     /control/maneuver_controller/cable_landing_reference_truncate_radius: 0.25
     /control/maneuver_controller/cable_landing_reached_position_euclidean_distance_threshold: 0.1
-    /control/maneuver_controller/cable_landing_controller_type: mpc
-    /control/maneuver_controller/cable_landing_line_pid_ascent_velocity: 0.10
-    /control/maneuver_controller/cable_landing_line_pid_max_along_velocity: 0.08
-    /control/maneuver_controller/cable_landing_line_pid_max_cross_velocity: 0.08
+    # The mmWave line point can slide along the conductor between frames. The
+    # line PID controls the cross-line and yaw errors and locks the conductor;
+    # along-cable control is off. cable_landing_use_mpc only applies to the
+    # trajectory generator path and has no effect with line_pid.
+    /control/maneuver_controller/cable_landing_controller_type: line_pid
+    /control/maneuver_controller/cable_landing_line_pid_ascent_velocity: 0.20
+    /control/maneuver_controller/cable_landing_line_pid_max_along_velocity: 0.01
+    /control/maneuver_controller/cable_landing_line_pid_max_cross_velocity: 0.12
     /control/maneuver_controller/cable_landing_line_pid_max_yaw_rate: 0.35
     /control/maneuver_controller/cable_landing_line_pid_max_dt_s: 0.20
-    /control/maneuver_controller/cable_landing_line_pid_along_kp: 0.40
+    /control/maneuver_controller/cable_landing_line_pid_along_kp: 0.0
     /control/maneuver_controller/cable_landing_line_pid_along_ki: 0.0
-    /control/maneuver_controller/cable_landing_line_pid_along_kd: 0.05
+    /control/maneuver_controller/cable_landing_line_pid_along_kd: 0.0
     /control/maneuver_controller/cable_landing_line_pid_along_integral_limit: 0.20
-    /control/maneuver_controller/cable_landing_line_pid_cross_kp: 0.35
+    /control/maneuver_controller/cable_landing_line_pid_cross_kp: 0.55
     /control/maneuver_controller/cable_landing_line_pid_cross_ki: 0.0
     /control/maneuver_controller/cable_landing_line_pid_cross_kd: 0.0
     /control/maneuver_controller/cable_landing_line_pid_cross_integral_limit: 0.05
@@ -100,18 +111,20 @@
     /control/maneuver_controller/cable_takeoff_min_target_cable_distance: 0.5
     /control/maneuver_controller/use_gripper_status_condition: true
     /control/maneuver_controller/cable_takeoff_max_target_cable_distance: 2.0
+    /control/maneuver_controller/cable_takeoff_reached_pose_norm_threshold: 0.15
     /control/maneuver_controller/generate_trajectories_asynchronously_with_delay: true
     /control/maneuver_controller/generate_trajectories_poll_period_ms: 5
     /control/maneuver_controller/generate_trajectories_timeout_ms: 1000
     /control/maneuver_controller/fly_to_position_use_mpc: false
     /control/maneuver_controller/fly_to_object_use_mpc: false
     /control/maneuver_controller/fly_to_object_target_low_pass_time_constant_s: 1.0
+    # Real mmWave detections may also drop individual frames near the conductor.
+    /control/maneuver_controller/fly_to_object_target_loss_grace_s: 5.0
     /control/maneuver_controller/cable_landing_use_mpc: true
-    /control/maneuver_controller/cable_takeoff_use_mpc: true
     /control/maneuver_controller/cable_landing_target_upwards_velocity: 0.5
     /control/dt: 0.2
     /control/trajectory_generator/MPC_N: 10
-    /control/trajectory_generator/MPC_use_state_feedback: false
+    /control/trajectory_generator/MPC_use_state_feedback: true
     /control/trajectory_generator/position_MPC_vx_max: 1.5
     /control/trajectory_generator/position_MPC_vy_max: 1.5
     /control/trajectory_generator/position_MPC_vz_max: 3.0
@@ -168,11 +181,11 @@
     /control/trajectory_generator/cable_takeoff_MPC_wjz: 0.1
     /control/trajectory_generator/cable_aware_grid_resolution_m: 0.5
     /control/trajectory_generator/cable_aware_grid_margin_m: 3.0
-    /control/trajectory_generator/cable_aware_clearance_m: 1.0
+    /control/trajectory_generator/cable_aware_clearance_m: 2.5
     /control/trajectory_generator/cable_aware_max_astar_expansions: 50000
-    /control/trajectory_interpolator/interpolation_avg_velocity_m_s: 0.5
+    /control/trajectory_interpolator/interpolation_avg_velocity_m_s: 0.45
     /control/trajectory_interpolator/interpolation_avg_yaw_rate_rad_s: 0.5
-    /control/trajectory_interpolator/interpolation_max_velocity_m_s: 1.0
+    /control/trajectory_interpolator/interpolation_max_velocity_m_s: 0.45
     /control/trajectory_interpolator/interpolation_max_acceleration_m_s2: 0.5
     /control/trajectory_interpolator/interpolation_max_jerk_m_s3: 1.0
     /control/trajectory_interpolator/interpolation_max_yaw_rate_rad_s: 0.75
@@ -184,12 +197,12 @@
     /payload/charger_gripper/gripper_close_command: 1
     /payload/charger_gripper/gripper_command_complete_poll_interval_ms: 100
     /payload/charger_gripper/gripper_command_complete_timeout_ms: 1000
-    /payload/charger_gripper/charger_gripper_serial_port: /dev/charger
+    /payload/charger_gripper/charger_gripper_serial_port: /dev/iii/charger-gripper
     /payload/charger_gripper/charger_gripper_serial_baudrate: 115200
     /payload/charger_gripper/charger_gripper_serial_timeout: 0.1
     /payload/charger_gripper/gripper_command_serial_period_ms: 500
     /payload/charger_gripper/charger_gripper_rpi_gpio_pin: 17
-    /payload/charger_gripper/status_timer_period_ms: 10
+    /payload/charger_gripper/status_timer_period_ms: 100
     /payload/charger_gripper/status_message_first_byte: 250
     /payload/charger_gripper/status_message_last_byte: 252
     /payload/charger_gripper/status_message_length: 9
@@ -200,15 +213,13 @@
     /payload/charger_gripper/status_message_charger_status_index: 5
     /payload/charger_gripper/status_message_charger_operating_mode_index: 6
     /payload/charger_gripper/status_message_gripper_status_index: 7
-    /payload/charger_gripper/battery_voltage_avg_filter_size: 10
-    /payload/charger_gripper/charging_power_avg_filter_size: 10
-    /mission/mission_specification_file: $MISSION_SPECIFICATION_DIR/mission_specification.yaml
-    /mission/rosbag_recorder/artifact_root: /tmp/iii_drone/rosbags
+    /payload/charger_gripper/battery_voltage_avg_filter_size: 5
+    /payload/charger_gripper/charging_power_avg_filter_size: 3
     /mission/use_nans_when_hovering: true
     /mission/max_failed_attempts_during_maneuver: 3
     /mission/wait_for_maneuver_start_timeout_ms: 3000
     /mission/get_reference_timeout_ms: 150
-    /mission/reference_loss_timeout_ms: 500
+    /mission/reference_loss_timeout_ms: 1500
     /mission/reference_rebase_timeout_ms: 2000
     /mission/reference_continuity_position_tolerance_m: 0.25
     /mission/reference_continuity_velocity_tolerance_m_s: 0.5
@@ -219,15 +230,17 @@
     /mission/manual_stick_input_threshold: 0.35
     /mission/mission_done_select_mode: hold
     /mission/bypass_battery_checks: false
-    /inspection_demo/inspection_clearance_m: 2.0
-    /inspection_demo/pylon_end_clearance_m: 2.0
-    /inspection_demo/pylon_structure_extent_m: 2.0
+    /inspection_demo/inspection_clearance_m: 3.0
+    /inspection_demo/pylon_end_clearance_m: 3.0
+    /inspection_demo/pylon_structure_extent_m: 3.0
     /inspection_demo/max_pylon_powerline_direction_mismatch_rad: 0.35
     /inspection_demo/pylon_span_margin_m: 0.5
-    /inspection_demo/battery_topic_timeout_s: 2.0
+    # The charger/gripper board sends one status frame per second (expected,
+    # 2026-12-03), so the battery reading is fresh for about three frames.
+    /inspection_demo/battery_topic_timeout_s: 3.5
     /inspection_demo/battery_check_retry_count: 3
     /inspection_demo/battery_check_retry_interval_s: 0.2
-    /inspection_demo/battery_voltage_threshold_v: 14.0
+    /inspection_demo/battery_voltage_threshold_v: 23.0
     /inspection_demo/battery_voltage_debounce_s: 2.0
     /cable_charging/minimum_stay_on_cable_s: 10.0
     /behavior/server_timeout_ms: 60000
@@ -238,8 +251,9 @@
     /behavior/select_target_line_method: closest_xy_above
     /behavior/hover_on_cable_target_z_velocity: 0.1
     /behavior/hover_on_cable_target_yaw_rate: 0.0
-    /behavior/top_clearance_m: 2.0
-    /behavior/horizontal_clearance_m: 2.0
+    /behavior/cable_release_push_acceleration: 3.0
+    /behavior/top_clearance_m: 3.0
+    /behavior/horizontal_clearance_m: 3.0
     /behavior/under_cable_clearance_m: 2.0
     /behavior/inside_powerline_xy_distance_threshold_m: 3.0
     /tf/world_frame_id: world
@@ -283,11 +297,25 @@
     - 0.0
     - -1.57079632679
     - 0.0
+    # OptiTrack pose relay (opti_track profile only). rigid_body_id is the
+    # aircraft's Motive rigid body id; -1 is unset.
+    /opti_track/pose_relay/rigid_body_id: 10
+    /opti_track/pose_relay/lab_ros_domain_id: 0
+    /opti_track/pose_relay/output_rate_hz: 50.0
+    /opti_track/pose_relay/stale_timeout_s: 0.15
+    /opti_track/pose_relay/position_variance_m2: 0.0001
+    /opti_track/pose_relay/orientation_variance_rad2: 0.0004
+    /opti_track/pose_relay/send_origin: true
+    /opti_track/pose_relay/origin_latitude_deg: 55.3672
+    /opti_track/pose_relay/origin_longitude_deg: 10.4310
+    /opti_track/pose_relay/body_alignment_roll_deg: 0.0
+    /opti_track/pose_relay/body_alignment_pitch_deg: 0.0
+    /opti_track/pose_relay/body_alignment_yaw_deg: 0.0
 sensor:
   cable_camera:
     usb_cam:
       ros__parameters:
-        video_device: /dev/video0
+        video_device: /dev/iii/cable-camera
         framerate: 10.0
         io_method: mmap
         frame_id: camera
@@ -302,6 +330,6 @@ supervision:
       monitor_node_states: false
 /sensor/mmwave/mmwave:
   ros__parameters:
-    cli_port: /dev/mmWaveCli
-    data_port: /dev/mmWaveData
+    cli_port: /dev/iii/mmwave-cli
+    data_port: /dev/iii/mmwave-data
     mmwave_frame_id: mmwave

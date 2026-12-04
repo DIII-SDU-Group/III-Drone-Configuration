@@ -175,9 +175,6 @@ payload:
       charging_power_avg_filter_size: 10
 
 mission:
-  rosbag_recorder:
-    ros__parameters:
-      artifact_root: /tmp/iii_drone/rosbags
   continuous_mission_orchestrator:
     ros__parameters:
       under_cable_target_distance: 1.5
