@@ -14,13 +14,13 @@
     /perception/pl_mapper/alive_cnt_low_thresh: 0
     /perception/pl_mapper/alive_cnt_high_thresh: 60
     /perception/pl_mapper/alive_cnt_ceiling: 150
-    /perception/pl_mapper/min_point_dist: 0.5
+    /perception/pl_mapper/min_point_dist: 0.25
     /perception/pl_mapper/max_point_dist: 20.0
     /perception/pl_mapper/view_cone_slope: 0.7
-    /perception/pl_mapper/strict_min_point_dist: 1.0
+    /perception/pl_mapper/strict_min_point_dist: 0.5
     /perception/pl_mapper/strict_max_point_dist: 18.0
     /perception/pl_mapper/strict_view_cone_slope: 0.75
-    /perception/pl_mapper/matching_line_max_dist: 3.0
+    /perception/pl_mapper/matching_line_max_dist: 2.0
     /perception/pl_mapper/predict_callback_period_ms: 25
     /perception/pl_mapper/max_lines: 10
     /perception/pl_mapper/use_inter_line_positions: true
@@ -62,26 +62,26 @@
     /control/maneuver_controller/controlled_cancel_max_jerk_m_s3: 1.0
     /control/maneuver_controller/controlled_cancel_max_yaw_deceleration_rad_s2: 0.75
     /control/maneuver_controller/controlled_cancel_max_yaw_jerk_rad_s3: 1.5
-    /control/maneuver_controller/controlled_cancel_velocity_threshold_m_s: 0.08
+    /control/maneuver_controller/controlled_cancel_velocity_threshold_m_s: 0.25
     /control/maneuver_controller/controlled_cancel_yaw_rate_threshold_rad_s: 0.08
     /control/maneuver_controller/controlled_cancel_settle_time_s: 0.2
     /control/maneuver_controller/cable_landing_min_z_distance: 1.0
     /control/maneuver_controller/cable_landing_max_z_distance: 2.0
-    /control/maneuver_controller/cable_landing_max_initial_distance_error: 0.25
+    /control/maneuver_controller/cable_landing_max_initial_distance_error: 0.5
     /control/maneuver_controller/cable_landing_max_initial_yaw_error: 0.314159265
     /control/maneuver_controller/cable_landing_safety_zone_radius: 0.5
     /control/maneuver_controller/cable_landing_safety_margin_max_xy_position_error: 0.1
     /control/maneuver_controller/cable_landing_safety_margin_max_xy_velocity: 0.5
     /control/maneuver_controller/cable_landing_safety_margin_max_yaw_error: 0.314159265
     /control/maneuver_controller/cable_landing_safety_margin_max_yaw_rate: 1.570796327
-    /control/maneuver_controller/cable_landing_safety_margin_max_negative_vertical_distance: 0.05
+    /control/maneuver_controller/cable_landing_safety_margin_max_negative_vertical_distance: 0.1
     /control/maneuver_controller/cable_landing_safety_margin_cone_slope: 1.0
     /control/maneuver_controller/cable_landing_safety_margin_cone_tolerance: 0.05
-    /control/maneuver_controller/cable_landing_gripper_v_gate_apex_z: -0.06
+    /control/maneuver_controller/cable_landing_gripper_v_gate_apex_z: -0.1
     /control/maneuver_controller/cable_landing_gripper_v_gate_reference_z: 0.03
-    /control/maneuver_controller/cable_landing_gripper_v_gate_half_width_at_reference_z: 0.08
+    /control/maneuver_controller/cable_landing_gripper_v_gate_half_width_at_reference_z: 0.1
     /control/maneuver_controller/cable_landing_gripper_v_gate_center_y: 0.0
-    /control/maneuver_controller/cable_landing_gripper_v_gate_violation_grace_s: 0.0
+    /control/maneuver_controller/cable_landing_gripper_v_gate_violation_grace_s: 0.3
     /control/maneuver_controller/cable_landing_gripper_capture_z: 0.03
     /control/maneuver_controller/cable_landing_reference_truncate_radius: 0.25
     /control/maneuver_controller/cable_landing_reached_position_euclidean_distance_threshold: 0.1
@@ -181,7 +181,7 @@
     /control/trajectory_generator/cable_takeoff_MPC_wjz: 0.1
     /control/trajectory_generator/cable_aware_grid_resolution_m: 0.5
     /control/trajectory_generator/cable_aware_grid_margin_m: 3.0
-    /control/trajectory_generator/cable_aware_clearance_m: 1.0
+    /control/trajectory_generator/cable_aware_clearance_m: 2.5
     /control/trajectory_generator/cable_aware_max_astar_expansions: 50000
     /control/trajectory_interpolator/interpolation_avg_velocity_m_s: 0.45
     /control/trajectory_interpolator/interpolation_avg_yaw_rate_rad_s: 0.5
@@ -213,8 +213,8 @@
     /payload/charger_gripper/status_message_charger_status_index: 5
     /payload/charger_gripper/status_message_charger_operating_mode_index: 6
     /payload/charger_gripper/status_message_gripper_status_index: 7
-    /payload/charger_gripper/battery_voltage_avg_filter_size: 10
-    /payload/charger_gripper/charging_power_avg_filter_size: 10
+    /payload/charger_gripper/battery_voltage_avg_filter_size: 5
+    /payload/charger_gripper/charging_power_avg_filter_size: 3
     /mission/use_nans_when_hovering: true
     /mission/max_failed_attempts_during_maneuver: 3
     /mission/wait_for_maneuver_start_timeout_ms: 3000
@@ -230,9 +230,9 @@
     /mission/manual_stick_input_threshold: 0.35
     /mission/mission_done_select_mode: hold
     /mission/bypass_battery_checks: false
-    /inspection_demo/inspection_clearance_m: 2.0
-    /inspection_demo/pylon_end_clearance_m: 2.0
-    /inspection_demo/pylon_structure_extent_m: 2.0
+    /inspection_demo/inspection_clearance_m: 3.0
+    /inspection_demo/pylon_end_clearance_m: 3.0
+    /inspection_demo/pylon_structure_extent_m: 3.0
     /inspection_demo/max_pylon_powerline_direction_mismatch_rad: 0.35
     /inspection_demo/pylon_span_margin_m: 0.5
     # The charger/gripper board sends one status frame per second (expected,
@@ -240,7 +240,7 @@
     /inspection_demo/battery_topic_timeout_s: 3.5
     /inspection_demo/battery_check_retry_count: 3
     /inspection_demo/battery_check_retry_interval_s: 0.2
-    /inspection_demo/battery_voltage_threshold_v: 22.6
+    /inspection_demo/battery_voltage_threshold_v: 23.0
     /inspection_demo/battery_voltage_debounce_s: 2.0
     /cable_charging/minimum_stay_on_cable_s: 10.0
     /behavior/server_timeout_ms: 60000
@@ -252,8 +252,8 @@
     /behavior/hover_on_cable_target_z_velocity: 0.1
     /behavior/hover_on_cable_target_yaw_rate: 0.0
     /behavior/cable_release_push_acceleration: 3.0
-    /behavior/top_clearance_m: 2.0
-    /behavior/horizontal_clearance_m: 2.0
+    /behavior/top_clearance_m: 3.0
+    /behavior/horizontal_clearance_m: 3.0
     /behavior/under_cable_clearance_m: 2.0
     /behavior/inside_powerline_xy_distance_threshold_m: 3.0
     /tf/world_frame_id: world

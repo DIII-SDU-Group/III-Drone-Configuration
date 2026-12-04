@@ -194,7 +194,10 @@ def test_sim_cable_clearance_includes_mapping_and_collision_margin():
 
     clearance_key = "/control/trajectory_generator/cable_aware_clearance_m"
     assert sim_parameters[clearance_key] >= 2.0
-    assert real_parameters[clearance_key] == 1.0
+    # Real: at least the SIM-qualified clearance; 2.5 m from the 2026-12-04
+    # parameter review (operator fly-tos near a live line).
+    assert real_parameters[clearance_key] >= sim_parameters[clearance_key]
+    assert real_parameters[clearance_key] == 2.5
 
 
 def test_sim_inspection_direction_gate_covers_mapper_bias_without_weakening_real():
