@@ -202,7 +202,7 @@
     /payload/charger_gripper/charger_gripper_serial_timeout: 0.1
     /payload/charger_gripper/gripper_command_serial_period_ms: 500
     /payload/charger_gripper/charger_gripper_rpi_gpio_pin: 17
-    /payload/charger_gripper/status_timer_period_ms: 10
+    /payload/charger_gripper/status_timer_period_ms: 100
     /payload/charger_gripper/status_message_first_byte: 250
     /payload/charger_gripper/status_message_last_byte: 252
     /payload/charger_gripper/status_message_length: 9
