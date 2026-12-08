@@ -54,7 +54,7 @@
     /control/maneuver_controller/cable_push_max_thrust: 0.95
     /control/maneuver_controller/maneuver_wait_for_execute_poll_ms: 100
     /control/maneuver_controller/maneuver_evaluate_done_poll_ms: 50
-    /control/maneuver_controller/reached_position_euclidean_distance_threshold: 0.1
+    /control/maneuver_controller/reached_position_euclidean_distance_threshold: 0.2
     /control/maneuver_controller/fly_to_position_blend_radius: 1.0
     /control/maneuver_controller/reached_yaw_error_threshold: 0.0872665
     /control/maneuver_controller/minimum_target_altitude: 1.0
@@ -268,12 +268,17 @@
     - 1.57079632679
     - 0.0
     - 0.0
+    # [x, y, z, yaw, pitch, roll] from the centre of gravity (drone frame: x
+    # forward, y left, z up), measured 2026-12-07 after the motor rebuild. The
+    # radar sits rolled a few degrees about the drone's x axis; with the -90 deg
+    # yaw that lands in the pitch entry: 0.0524 rad = 3 deg is an ESTIMATE, to
+    # confirm in P1's live view (field-test plan, tuning section).
     /tf/drone_to_mmwave:
-    - -0.0375
-    - -0.2
-    - 0.04
+    - -0.008
+    - -0.24
+    - 0.037
     - -1.57079632679
-    - 0.0
+    - 0.0524
     - 1.57079632679
     /tf/sim/depth_cam_frame_id: depth_cam
     /tf/sim/drone_to_cable_gripper:
