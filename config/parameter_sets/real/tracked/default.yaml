@@ -21,6 +21,13 @@
     /perception/pl_mapper/strict_max_point_dist: 18.0
     /perception/pl_mapper/strict_view_cone_slope: 0.75
     /perception/pl_mapper/matching_line_max_dist: 2.0
+    # Returns closer than this to each other in one radar scan are one cable
+    # (split detections, a thick conductor, a bundle): one measurement, their
+    # centroid. Keep it below half the narrowest phase spacing. 0: off.
+    /perception/pl_mapper/point_cluster_radius: 0.6
+    # A measurement left over in a scan this close to a tracked line is that
+    # cable again and never registers a new line. 0: off.
+    /perception/pl_mapper/new_line_exclusion_radius: 1.0
     /perception/pl_mapper/predict_callback_period_ms: 25
     /perception/pl_mapper/max_lines: 10
     /perception/pl_mapper/use_inter_line_positions: true

@@ -92,6 +92,14 @@ perception:
       type: float
       value: 3.0
       min: 0.1
+    point_cluster_radius:
+      type: float
+      value: 0.6
+      min: 0.0
+    new_line_exclusion_radius:
+      type: float
+      value: 1.0
+      min: 0.0
     predict_callback_period_ms:
       type: int
       value: 25
