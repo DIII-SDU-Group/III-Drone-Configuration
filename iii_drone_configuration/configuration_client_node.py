@@ -942,7 +942,7 @@ def main(args=None):
         app = ConfigurationClientApp(node)
         app.run()
         
-    except KeyboardInterrupt:
+    except KeyboardInterrupt:  # silent: a shutdown ends the spin
         pass
     
     if rclpy.ok():

@@ -350,6 +350,11 @@ void Configurator<nodeT>::postSetParametersCallback(const std::vector<rclcpp::Pa
             it->second->read_count.load(std::memory_order_relaxed), std::memory_order_relaxed);
         it->second->last_change_ns.store(now_ns, std::memory_order_relaxed);
         it->second->change_count.fetch_add(1, std::memory_order_relaxed);
+        // A managed parameter change taking effect on this node (the server
+        // logs the transaction; /parameter_events is the machine record).
+        RCLCPP_INFO(
+            node_->get_logger(), "Configurator: %s = %s",
+            parameter.get_name().c_str(), parameter.value_to_string().c_str());
     }
 }
 
@@ -488,6 +493,13 @@ rcl_interfaces::msg::SetParametersResult Configurator<nodeT>::onSetParametersCal
         } catch (const std::exception & ex) {
             result.successful = false;
             result.reason = ex.what();
+            RCLCPP_WARN(
+                node_->get_logger(),
+                "Configurator: rejected %s = %s: %s",
+                parameter.get_name().c_str(),
+                parameter.value_to_string().c_str(),
+                ex.what()
+            );
             return result;
         }
     }
@@ -497,6 +509,12 @@ rcl_interfaces::msg::SetParametersResult Configurator<nodeT>::onSetParametersCal
     } catch (const std::exception & ex) {
         result.successful = false;
         result.reason = ex.what();
+        std::string names;
+        for (const auto & parameter : parameters) {
+            names += (names.empty() ? "" : ", ") + parameter.get_name() + " = " + parameter.value_to_string();
+        }
+        RCLCPP_WARN(
+            node_->get_logger(), "Configurator: rejected %s: %s", names.c_str(), ex.what());
         return result;
     }
 

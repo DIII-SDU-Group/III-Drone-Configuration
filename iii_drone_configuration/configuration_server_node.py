@@ -134,7 +134,7 @@ def _restore_file(path: Path, content: Optional[bytes]) -> None:
     if content is None:
         try:
             path.unlink()
-        except FileNotFoundError:
+        except FileNotFoundError:  # silent: teardown or cleanup, best effort
             pass
         return
     if _file_bytes(path) == content:
@@ -301,6 +301,8 @@ class ConfigurationServer(Node):
         self._state_lock = threading.RLock()
         self._reconcile_lock = threading.Lock()
         self._last_full_graph_scan_monotonic = float("-inf")
+        # Reconciliation failures reported (deduplicated): (node, parameter, kind) -> text.
+        self._sync_failures_reported: dict[tuple[str, str, str], str] = {}
         # Set once the process is stopping: in-flight reconcile passes and
         # parameter-service waits end instead of using destroyed handles.
         self._shutdown_requested = threading.Event()
@@ -413,7 +415,7 @@ class ConfigurationServer(Node):
             value = self.get_parameter("managed_parameter_nodes").value
             if value is not None:
                 names = [str(item) for item in value]
-        except ParameterUninitializedException:
+        except ParameterUninitializedException:  # silent: not passed at launch; the environment decides below
             # Not passed at launch: the system daemon passes the list in the
             # environment, which decides below (not a warning at every boot).
             pass
@@ -448,7 +450,7 @@ class ConfigurationServer(Node):
         msg.data = f"{name}: {reason}"
         try:
             self._refusal_publisher.publish(msg)
-        except Exception:
+        except Exception:  # silent: the refusal is logged above; its topic copy is best effort
             pass
 
     def _default_snapshot_file_name(self) -> str:
@@ -615,7 +617,7 @@ class ConfigurationServer(Node):
                 == parameter_file_path
             ):
                 return active_reference
-        except Exception:
+        except Exception:  # silent: a status read never fails; the fallback stands in
             pass
         return str(parameter_file_path)
 
@@ -879,8 +881,19 @@ class ConfigurationServer(Node):
         message.frame_id = self._profile_name
         try:
             self._heartbeat_publisher.publish(message)
-        except Exception:
-            pass
+        except Exception as exc:
+            # The heartbeat is the daemon's liveness check: a failure is said
+            # once per text, and the recovery once.
+            failure = f"{type(exc).__name__}: {exc}"
+            if failure != getattr(self, "_heartbeat_failure", None):
+                self.get_logger().warning(  # log: edge _heartbeat_failure
+                    f"publishing the configuration heartbeat failed: {failure}; the daemon may restart the server"
+                )
+            self._heartbeat_failure = failure
+            return
+        if getattr(self, "_heartbeat_failure", None) is not None:
+            self._heartbeat_failure = None
+            self.get_logger().info("the configuration heartbeat is published again")  # log: edge _heartbeat_failure
 
     def close_writes(self, timeout_sec: float = 15.0) -> bool:
         """Refuse every further write once the write in progress has ended.
@@ -972,14 +985,14 @@ class ConfigurationServer(Node):
     def _consume_future_result(future) -> None:
         try:
             future.result()
-        except Exception:
+        except Exception:  # silent: nobody waits for this result; it is only consumed
             pass
 
     def _call_client(self, client, request, timeout_sec: float):
         future = client.call_async(request)
         try:
             future._set_executor(None)
-        except Exception:
+        except Exception:  # silent: an rclpy without this private call needs none
             pass
         # Without an executor the done callbacks run where the response is
         # delivered: wait for that instead of polling every 10 ms.
@@ -995,7 +1008,7 @@ class ConfigurationServer(Node):
             done.wait(timeout=min(0.1, remaining))
         try:
             return future.result()
-        except Exception:
+        except Exception:  # silent: the caller reports a missing answer (None)
             return None
 
     def _call_list_parameters(self, node_fq_name: str) -> Optional[list[str]]:
@@ -1086,6 +1099,21 @@ class ConfigurationServer(Node):
             )
         return Parameter(name=parameter_name, value=value)
 
+    def _report_sync(self, key: tuple[str, str, str], failure: Optional[str]) -> None:
+        """A reconciliation failure once per (node, parameter, text); its recovery once."""
+
+        reported = self._sync_failures_reported
+        if failure is None:
+            if reported.pop(key, None) is not None:
+                node, parameter, _ = key
+                subject = f"{node} {parameter}".strip()
+                self.get_logger().info(f"synchronization of {subject} recovered")
+            return
+        if reported.get(key) == failure:
+            return
+        reported[key] = failure
+        self.get_logger().warn(failure)
+
     def reconcile_nodes(self) -> None:
         if self._shutdown_requested.is_set():
             return
@@ -1136,9 +1164,17 @@ class ConfigurationServer(Node):
                     node_fq_name, managed_parameter_names
                 )
                 if values is None:
+                    if not self._shutdown_requested.is_set():
+                        self._report_sync(
+                            (node_fq_name, "", "read"),
+                            f"could not read the managed parameters of {node_fq_name}; "
+                            "it is not synchronized this pass",
+                        )
                     continue
+                self._report_sync((node_fq_name, "", "read"), None)
 
                 reconciled_values: dict[str, object] = {}
+                corrections: list[str] = []
 
                 for parameter_name in managed_parameter_names:
                     # A GC update may complete after the graph/readback work
@@ -1163,14 +1199,28 @@ class ConfigurationServer(Node):
                                 authoritative_value,
                             )
                             if not success:
-                                self.get_logger().warn(
-                                    f"Failed to synchronize newly discovered node '{node_fq_name}' "
-                                    f"parameter '{parameter_name}': {message}"
+                                self._report_sync(
+                                    (node_fq_name, parameter_name, "set"),
+                                    f"Failed to synchronize node '{node_fq_name}' "
+                                    f"parameter '{parameter_name}': {message}; retried at the next pass",
                                 )
                             else:
+                                self._report_sync((node_fq_name, parameter_name, "set"), None)
+                                corrections.append(
+                                    f"{parameter_name}: {_short(values.get(parameter_name))} -> "
+                                    f"{_short(authoritative_value)}"
+                                )
                                 values[parameter_name] = authoritative_value
 
                         reconciled_values[parameter_name] = values.get(parameter_name)
+
+                if corrections:
+                    shown = corrections[: self._LOGGED_CHANGES]
+                    if len(corrections) > len(shown):
+                        shown.append(f"(+{len(corrections) - len(shown)} more)")
+                    self.get_logger().info(  # log: edge (a correction was made)
+                        f"synchronized {node_fq_name}: {', '.join(shown)}"
+                    )
 
                 discovered_records[node_fq_name] = ManagedNodeRecord(
                     fq_name=node_fq_name,
@@ -1606,7 +1656,7 @@ class ConfigurationServer(Node):
                 file_name, default_subdir="snapshots"
             )
             return reference == self._default_snapshot_file_name()
-        except Exception:
+        except Exception:  # silent: a status read never fails; the fallback stands in
             return False
 
     def _delete_runtime_snapshot_file(self, file_name: Optional[str]) -> None:
@@ -1629,7 +1679,7 @@ class ConfigurationServer(Node):
                     file_name, default_subdir="snapshots"
                 ),
             ).unlink()
-        except FileNotFoundError:
+        except FileNotFoundError:  # silent: teardown or cleanup, best effort
             pass
 
     def _restore_boot_default_parameter_file(self) -> None:
@@ -2057,15 +2107,45 @@ class ConfigurationServer(Node):
         with self._state_lock:
             try:
                 document = self._parse_transaction_request(request.request_json)
+                before = dict(self.server_values)
                 result = self._execute_configuration_transaction(document)
                 response.success = bool(result.get("ok"))
                 response.message = str(result.get("reason") or "")
                 response.result_json = self._canonical_json(result)
+                self._log_transaction_result(result, before)
             except Exception as exc:
                 response.success = False
                 response.message = str(exc)
                 response.result_json = ""
+                self.get_logger().warn(f"configuration transaction failed: {exc}")
             return response
+
+    _LOGGED_CHANGES = 8
+
+    def _log_transaction_result(
+        self, result: Mapping[str, object], before: Mapping[str, object]
+    ) -> None:
+        """One line per transaction: the values applied, or why it was refused."""
+
+        if not result.get("ok"):
+            self.get_logger().warn(f"configuration refused: {result.get('reason') or 'no reason given'}")
+            return
+        entries = [entry for entry in (result.get("results") or []) if isinstance(entry, Mapping)]
+        changes = [
+            f"{entry.get('name')}: {_short(before.get(entry.get('name')))} -> {_short(entry.get('persisted_value'))}"
+            for entry in entries
+        ]
+        shown = changes[: self._LOGGED_CHANGES]
+        if len(changes) > len(shown):
+            shown.append(f"(+{len(changes) - len(shown)} more)")
+        nodes = sorted({str(entry.get("node_id")) for entry in entries if entry.get("node_id")})
+        restart = sorted({str(entry.get("restart_required")) for entry in entries}) or ["none"]
+        replay = " (replayed)" if result.get("idempotent_replay") else ""
+        self.get_logger().info(
+            f"configuration applied{replay}: {len(changes)} parameter(s) [{', '.join(shown)}] "
+            f"to {', '.join(nodes) or 'no running node'}; "
+            f"persisted={result.get('persistence_reference') is not None}; restart={'/'.join(restart)}"
+        )
 
     _DEFAULT_SYNC_REQUEST_SCHEMA = "iii.configuration-default-sync-request/v1"
     _DEFAULT_SYNC_RESULT_SCHEMA = "iii.configuration-default-sync-result/v1"
@@ -2321,7 +2401,7 @@ class ConfigurationServer(Node):
     def _delete_parameter_set_file(self, reference: str) -> None:
         try:
             resolve_parameter_set_path(self._profile_name, reference).unlink()
-        except FileNotFoundError:
+        except FileNotFoundError:  # silent: teardown or cleanup, best effort
             pass
 
     @_held_write_service(
@@ -2794,8 +2874,12 @@ class ConfigurationServer(Node):
                     }
                     self.server_values.update(durable_values)
                     self.parameter_handler.set_params(durable_values)
-                except Exception:
-                    pass
+                except Exception as restore_exc:
+                    self.get_logger().error(
+                        f"activating pending boot parameters failed ({exc}) and restoring the durable values "
+                        f"failed too: {restore_exc}; the server values may differ from the nodes until the next "
+                        "reconcile"
+                    )
                 response.success = False
                 response.message = str(exc)
                 return response
@@ -2906,6 +2990,13 @@ def main(args=None) -> int:
         if rclpy.ok():
             rclpy.shutdown()
     return 0
+
+
+def _short(value: object, limit: int = 60) -> str:
+    """A value for a log line, cut to ``limit`` characters."""
+
+    text = repr(value)
+    return text if len(text) <= limit else text[: limit - 3] + "..."
 
 
 if __name__ == "__main__":

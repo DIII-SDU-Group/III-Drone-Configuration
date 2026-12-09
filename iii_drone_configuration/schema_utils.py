@@ -151,7 +151,7 @@ def save_parameter_file(path: Path, data: dict) -> None:
     except Exception:
         try:
             os.unlink(temporary)
-        except FileNotFoundError:
+        except FileNotFoundError:  # silent: teardown or cleanup, best effort
             pass
         raise
 
