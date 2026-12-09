@@ -23,60 +23,11 @@ import parameter_freshness_scan as scan
 WORKSPACE = scan.default_workspace()
 SCHEMA = scan.default_schema()
 
-# TODO(parameter-freshness): these stored reads of runtime-editable parameters
-# predate the test. Each is listed with a suggested fix in
-# docs/configuration-system.md, "Known violations"; the user decides per
-# parameter (read fresh at use, rebuild on change with an iii-parameter-cache
-# marker, or declare it constant). Remove an entry when its fix lands.
-KNOWN_VIOLATIONS = {
-    "src/III-Drone-Core/scripts/payload/charger_gripper_node/charger_gripper_node.py::battery_voltage_avg_filter_size_::/payload/charger_gripper/battery_voltage_avg_filter_size",
-    "src/III-Drone-Core/scripts/payload/charger_gripper_node/charger_gripper_node.py::charging_power_avg_filter_size_::/payload/charger_gripper/charging_power_avg_filter_size",
-    "src/III-Drone-Core/scripts/payload/charger_gripper_node/charger_gripper_node.py::gripper_command_serial_period_ms_::/payload/charger_gripper/gripper_command_serial_period_ms",
-    "src/III-Drone-Core/src/control/maneuver/cable_aware_fly_to_position_maneuver_server.cpp::AdoptTerminalHold::/control/maneuver_controller/reached_position_euclidean_distance_threshold",
-    "src/III-Drone-Core/src/control/maneuver/cable_aware_fly_to_position_maneuver_server.cpp::AdoptTerminalHold::/control/trajectory_generator/cable_aware_clearance_m",
-    "src/III-Drone-Core/src/control/maneuver/cable_aware_fly_to_position_maneuver_server.cpp::terminal_hold_::/control/maneuver_controller/reached_position_euclidean_distance_threshold",
-    "src/III-Drone-Core/src/control/maneuver/cable_aware_fly_to_position_maneuver_server.cpp::terminal_hold_::/control/trajectory_generator/cable_aware_clearance_m",
-    "src/III-Drone-Core/src/control/maneuver/cable_landing_maneuver_server.cpp::Update::/control/maneuver_controller/hover_on_cable_default_yaw_rate",
-    "src/III-Drone-Core/src/control/maneuver/cable_landing_maneuver_server.cpp::Update::/control/maneuver_controller/hover_on_cable_default_z_velocity",
-    "src/III-Drone-Core/src/control/maneuver/cable_takeoff_maneuver_server.cpp::AdoptTerminalHold::/control/maneuver_controller/cable_takeoff_reached_pose_norm_threshold",
-    "src/III-Drone-Core/src/control/maneuver/cable_takeoff_maneuver_server.cpp::terminal_hold_::/control/maneuver_controller/cable_takeoff_reached_pose_norm_threshold",
-    "src/III-Drone-Core/src/control/maneuver/fly_to_object_maneuver_server.cpp::object_hover_ready_::/control/maneuver_controller/minimum_target_altitude",
-    "src/III-Drone-Core/src/control/maneuver/fly_to_object_maneuver_server.cpp::object_tracking_session_::/control/maneuver_controller/controlled_cancel_max_deceleration_m_s2",
-    "src/III-Drone-Core/src/control/maneuver/fly_to_object_maneuver_server.cpp::object_tracking_session_::/control/maneuver_controller/controlled_cancel_max_jerk_m_s3",
-    "src/III-Drone-Core/src/control/maneuver/fly_to_object_maneuver_server.cpp::object_tracking_session_::/control/maneuver_controller/controlled_cancel_max_yaw_deceleration_rad_s2",
-    "src/III-Drone-Core/src/control/maneuver/fly_to_object_maneuver_server.cpp::object_tracking_session_::/control/maneuver_controller/controlled_cancel_max_yaw_jerk_rad_s3",
-    "src/III-Drone-Core/src/control/maneuver/fly_to_object_maneuver_server.cpp::object_tracking_session_::/control/maneuver_controller/controlled_cancel_settle_time_s",
-    "src/III-Drone-Core/src/control/maneuver/fly_to_object_maneuver_server.cpp::object_tracking_session_::/control/maneuver_controller/controlled_cancel_velocity_threshold_m_s",
-    "src/III-Drone-Core/src/control/maneuver/fly_to_object_maneuver_server.cpp::object_tracking_session_::/control/maneuver_controller/controlled_cancel_yaw_rate_threshold_rad_s",
-    "src/III-Drone-Core/src/control/maneuver/follow_waypoint_path_maneuver_server.cpp::AdoptTerminalHold::/control/maneuver_controller/reached_position_euclidean_distance_threshold",
-    "src/III-Drone-Core/src/control/maneuver/follow_waypoint_path_maneuver_server.cpp::active_constraints_::/control/trajectory_interpolator/interpolation_max_acceleration_m_s2",
-    "src/III-Drone-Core/src/control/maneuver/follow_waypoint_path_maneuver_server.cpp::active_constraints_::/control/trajectory_interpolator/interpolation_max_jerk_m_s3",
-    "src/III-Drone-Core/src/control/maneuver/follow_waypoint_path_maneuver_server.cpp::active_constraints_::/control/trajectory_interpolator/interpolation_max_velocity_m_s",
-    "src/III-Drone-Core/src/control/maneuver/follow_waypoint_path_maneuver_server.cpp::terminal_hold_::/control/maneuver_controller/reached_position_euclidean_distance_threshold",
-    "src/III-Drone-Core/src/control/maneuver/maneuver_reference_client.cpp::reference_loss_stop_trajectory_.emplace::/control/maneuver_controller/controlled_cancel_max_deceleration_m_s2",
-    "src/III-Drone-Core/src/control/maneuver/maneuver_reference_client.cpp::reference_loss_stop_trajectory_.emplace::/control/maneuver_controller/controlled_cancel_max_jerk_m_s3",
-    "src/III-Drone-Core/src/control/maneuver/maneuver_reference_client.cpp::reference_loss_stop_trajectory_.emplace::/control/maneuver_controller/controlled_cancel_max_yaw_deceleration_rad_s2",
-    "src/III-Drone-Core/src/control/maneuver/maneuver_reference_client.cpp::reference_loss_stop_trajectory_.emplace::/control/maneuver_controller/controlled_cancel_max_yaw_jerk_rad_s3",
-    "src/III-Drone-Core/src/control/maneuver/maneuver_reference_client.cpp::reference_loss_stop_trajectory_.emplace::/control/maneuver_controller/controlled_cancel_settle_time_s",
-    "src/III-Drone-Core/src/control/maneuver/maneuver_reference_client.cpp::reference_loss_stop_trajectory_.emplace::/control/maneuver_controller/controlled_cancel_velocity_threshold_m_s",
-    "src/III-Drone-Core/src/control/maneuver/maneuver_reference_client.cpp::reference_loss_stop_trajectory_.emplace::/control/maneuver_controller/controlled_cancel_yaw_rate_threshold_rad_s",
-    "src/III-Drone-Core/src/control/maneuver/maneuver_reference_client.cpp::reference_safety_guard_.emplace::/control/maneuver_controller/controlled_cancel_max_jerk_m_s3",
-    "src/III-Drone-Core/src/control/maneuver/maneuver_reference_client.cpp::reference_safety_guard_.emplace::/control/maneuver_controller/controlled_cancel_max_yaw_jerk_rad_s3",
-    "src/III-Drone-Core/src/control/maneuver/maneuver_reference_client.cpp::reference_safety_guard_.emplace::/mission/reference_continuity_acceleration_tolerance_m_s2",
-    "src/III-Drone-Core/src/control/maneuver/maneuver_reference_client.cpp::reference_safety_guard_.emplace::/mission/reference_continuity_position_tolerance_m",
-    "src/III-Drone-Core/src/control/maneuver/maneuver_reference_client.cpp::reference_safety_guard_.emplace::/mission/reference_continuity_velocity_tolerance_m_s",
-    "src/III-Drone-Core/src/control/maneuver/maneuver_reference_client.cpp::reference_safety_guard_.emplace::/mission/reference_continuity_yaw_acceleration_tolerance_rad_s2",
-    "src/III-Drone-Core/src/control/maneuver/maneuver_reference_client.cpp::reference_safety_guard_.emplace::/mission/reference_continuity_yaw_rate_tolerance_rad_s",
-    "src/III-Drone-Core/src/control/maneuver/maneuver_reference_client.cpp::reference_safety_guard_.emplace::/mission/reference_continuity_yaw_tolerance_rad",
-    "src/III-Drone-Core/src/control/maneuver/maneuver_reference_client.cpp::reference_safety_guard_.emplace::/mission/reference_loss_timeout_ms",
-    "src/III-Drone-Core/src/control/maneuver_controller_node/maneuver_controller_node.cpp::hover_by_object_maneuver_server_::/control/maneuver_controller/hover_by_object_max_euc_dist",
-    "src/III-Drone-Mission/src/behavior/condition_nodes/battery_recharge_condition_node.cpp::configured_::/inspection_demo/battery_check_retry_count",
-    "src/III-Drone-Mission/src/behavior/condition_nodes/battery_recharge_condition_node.cpp::configured_::/inspection_demo/battery_check_retry_interval_s",
-    "src/III-Drone-Mission/src/behavior/condition_nodes/battery_recharge_condition_node.cpp::configured_::/inspection_demo/battery_topic_timeout_s",
-    "src/III-Drone-Mission/src/behavior/condition_nodes/battery_recharge_condition_node.cpp::configured_::/inspection_demo/battery_voltage_debounce_s",
-    "src/III-Drone-Mission/src/behavior/condition_nodes/battery_recharge_condition_node.cpp::configured_::/inspection_demo/battery_voltage_threshold_v",
-    "src/III-Drone-Mission/src/behavior/condition_nodes/battery_recharge_condition_node.cpp::configured_::/mission/bypass_battery_checks",
-}
+# Stored reads of runtime-editable parameters the test accepts. Empty: every
+# one found when the test was introduced was fixed (docs/configuration-system.md,
+# "Known violations"). The list only shrinks; a new stored read is fixed, not
+# listed.
+KNOWN_VIOLATIONS: set = set()
 
 # Packages whose managed nodes the workspace scan must reach.
 REQUIRED_PACKAGES = ("III-Drone-Core", "III-Drone-Mission", "III-Drone-Simulation", "III-Drone-Configuration")
@@ -139,9 +90,31 @@ def test_scan_reaches_the_managed_nodes(workspace_scan):
     assert any("maneuver_scheduler.cpp" in p for p in paths)
 
 
-def test_charger_gripper_status_timer_period_is_a_constant_read():
+def test_charger_gripper_boot_only_parameters_are_constant():
     schema = scan.load_schema(SCHEMA)
-    assert schema["/payload/charger_gripper/status_timer_period_ms"].constant
+    for name in (
+        "status_timer_period_ms",  # the status poll timer, built at configure
+        "gripper_command_serial_period_ms",  # the serial gripper-command timer
+        "battery_voltage_avg_filter_size",  # moving-average windows
+        "charging_power_avg_filter_size",
+    ):
+        assert schema[f"/payload/charger_gripper/{name}"].constant, name
+
+
+def test_reference_loss_stop_is_an_accepted_per_event_snapshot(workspace_scan):
+    snapshots = {
+        (Path(v.path).name, v.target, v.parameter) for v in workspace_scan.allowed_snapshot
+    }
+    for limit in (
+        "max_deceleration_m_s2", "max_jerk_m_s3", "max_yaw_deceleration_rad_s2",
+        "max_yaw_jerk_rad_s3", "settle_time_s", "velocity_threshold_m_s",
+        "yaw_rate_threshold_rad_s",
+    ):
+        assert (
+            "maneuver_reference_client.cpp",
+            "reference_loss_stop_trajectory_.emplace",
+            f"/control/maneuver_controller/controlled_cancel_{limit}",
+        ) in snapshots, sorted(snapshots)
 
 
 ###############################################################################
@@ -294,3 +267,96 @@ def test_scanner_rejects_a_marker_whose_callback_ignores_the_parameter(fixture_s
     assert any(v.parameter == "/fake/unhandled" for v in fixture_scan.violations)
     problems = [p.message for p in fixture_scan.marker_problems]
     assert any("does not handle /fake/unhandled" in message for message in problems), problems
+
+
+###############################################################################
+# Per-event snapshot markers on fixtures
+###############################################################################
+
+
+SNAPSHOT_SCHEMA = textwrap.dedent("""
+    snap:
+      stop:
+        deceleration: {type: float, value: 1.0}
+        jerk: {type: float, value: 1.0}
+      same_line: {type: float, value: 1.0}
+      no_reason: {type: float, value: 1.0}
+      unknown_name: {type: float, value: 1.0}
+      detached: {type: float, value: 1.0}
+      other: {type: float, value: 1.0}
+      python: {type: float, value: 1.0}
+""")
+
+SNAPSHOT_CPP = textwrap.dedent("""
+    void SnapNode::beginStop()
+    {
+        StopLimits limits;
+        limits.deceleration = configurator_->GetParameter("/snap/stop/deceleration").as_double();
+        limits.jerk = configurator_->GetParameter("/snap/stop/jerk").as_double();
+        // A stop is planned once, when it begins.
+        // iii-parameter-snapshot: /snap/stop/* planned when the stop begins and flown unchanged
+        stop_.emplace(limits);
+        same_line_ = configurator_->GetParameter("/snap/same_line").as_double();  // iii-parameter-snapshot: /snap/same_line taken when the event begins
+        // iii-parameter-snapshot: /snap/no_reason
+        no_reason_ = configurator_->GetParameter("/snap/no_reason").as_double();
+        // iii-parameter-snapshot: /snap/not_in_schema the name is wrong
+        unknown_ = configurator_->GetParameter("/snap/unknown_name").as_double();
+        // iii-parameter-snapshot: /snap/detached a code line separates it from the store
+        const double unrelated = 1.0;
+        detached_ = configurator_->GetParameter("/snap/detached").as_double();
+        // iii-parameter-snapshot: /snap/same_line names another parameter than the store
+        other_ = configurator_->GetParameter("/snap/other").as_double();
+    }
+""")
+
+SNAPSHOT_PY = textwrap.dedent("""
+    class SnapPy:
+        def begin(self):
+            # iii-parameter-snapshot: /snap/python captured when the event begins
+            self.python_ = self.cfg.get_parameter("/snap/python").value
+""")
+
+
+@pytest.fixture
+def snapshot_scan(tmp_path):
+    package = tmp_path / "src" / "III-Drone-Snap"
+    (package / "src").mkdir(parents=True)
+    (package / "scripts").mkdir()
+    (package / "src" / "snap_node.cpp").write_text(SNAPSHOT_CPP)
+    (package / "scripts" / "snap_node.py").write_text(SNAPSHOT_PY)
+    schema = tmp_path / "schema.yaml"
+    schema.write_text(SNAPSHOT_SCHEMA)
+    return scan.scan_workspace(tmp_path, schema)
+
+
+def test_snapshot_marker_allows_the_store_it_names_with_a_reason(snapshot_scan):
+    allowed = {(Path(v.path).name, v.target, v.parameter) for v in snapshot_scan.allowed_snapshot}
+    assert ("snap_node.cpp", "stop_.emplace", "/snap/stop/deceleration") in allowed, sorted(allowed)
+    assert ("snap_node.cpp", "stop_.emplace", "/snap/stop/jerk") in allowed, sorted(allowed)
+    assert ("snap_node.cpp", "same_line_", "/snap/same_line") in allowed, sorted(allowed)
+    assert ("snap_node.py", "python_", "/snap/python") in allowed, sorted(allowed)
+    reported = {v.parameter for v in snapshot_scan.violations}
+    assert not reported & {"/snap/stop/deceleration", "/snap/stop/jerk", "/snap/same_line", "/snap/python"}
+
+
+def test_snapshot_marker_without_reason_or_schema_name_is_rejected(snapshot_scan):
+    reported = {v.parameter for v in snapshot_scan.violations}
+    assert "/snap/no_reason" in reported
+    assert "/snap/unknown_name" in reported
+    problems = [p.message for p in snapshot_scan.marker_problems]
+    assert any("for /snap/no_reason gives no reason" in m for m in problems), problems
+    assert any("/snap/not_in_schema, which is not a schema parameter" in m for m in problems), problems
+
+
+def test_snapshot_marker_must_be_at_or_directly_above_its_store(snapshot_scan):
+    reported = {v.parameter for v in snapshot_scan.violations}
+    assert "/snap/detached" in reported
+    assert "/snap/other" in reported
+    problems = [(p.line, p.message) for p in snapshot_scan.marker_problems]
+    detached_line = SNAPSHOT_CPP.splitlines().index(
+        "    // iii-parameter-snapshot: /snap/detached a code line separates it from the store") + 1
+    assert any(
+        line == detached_line and "not at or directly above a stored read" in message
+        for line, message in problems
+    ), problems
+    assert any("for /snap/same_line is not at or directly above" in m for _, m in problems), problems

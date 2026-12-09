@@ -32,6 +32,17 @@ just above the store allows a runtime-editable one::
 when ``OnParameterChange`` is defined in the same package, mentions ``/a/b``
 in its body and is referenced elsewhere (registered).
 
+A per-event snapshot (a plan computed from the values current when an event
+begins and kept, unchanged, until that event ends; the next event reads them
+again) is allowed by a marker on the store's line or in the comment lines
+directly above it::
+
+    // iii-parameter-snapshot: /a/b <reason>
+    #  iii-parameter-snapshot: /a/* <reason>
+
+when the name (a glob is allowed) matches a schema parameter and the reason is
+not empty.
+
 Run it from a workspace checkout to print the report:
 
     python3 src/III-Drone-Configuration/test/parameter_freshness_scan.py [--workspace DIR] [--json]
@@ -96,6 +107,9 @@ STORING_METHOD_RE = re.compile(
 
 MARKER_RE = re.compile(
     r"iii-parameter-cache:\s*(?P<parameter>\S+)\s+rebuilt\s+on\s+change\s+by\s+(?P<callback>[\w:.]+)"
+)
+SNAPSHOT_MARKER_RE = re.compile(
+    r"iii-parameter-snapshot:[ \t]*(?P<parameter>(?!\*/)\S+)?(?:[ \t]+(?P<reason>.*?))?[ \t]*(?:\*/[ \t]*)?$"
 )
 
 CPP_KEYWORDS = {
@@ -191,6 +205,7 @@ class ScanResult:
     violations: List[Violation] = field(default_factory=list)
     allowed_constant: List[Violation] = field(default_factory=list)
     allowed_marker: List[Violation] = field(default_factory=list)
+    allowed_snapshot: List[Violation] = field(default_factory=list)
     unresolved: List[Violation] = field(default_factory=list)
     marker_problems: List[MarkerProblem] = field(default_factory=list)
     files_scanned: int = 0
@@ -1810,6 +1825,50 @@ def find_markers(rel: str, text: str) -> List[Marker]:
     return markers
 
 
+@dataclass
+class SnapshotMarker:
+    path: str
+    line: int
+    parameter: str
+    reason: str
+
+
+def _comment_only(line: str) -> bool:
+    stripped = line.strip()
+    return stripped.startswith(("//", "#", "/*", "*"))
+
+
+def find_snapshot_markers(rel: str, text: str) -> List[SnapshotMarker]:
+    markers = []
+    for index, line in enumerate(text.splitlines(), start=1):
+        if "iii-parameter-snapshot:" not in line or ("//" not in line and "#" not in line):
+            continue
+        m = SNAPSHOT_MARKER_RE.search(line)
+        if m:
+            markers.append(SnapshotMarker(
+                rel, index, m.group("parameter") or "", (m.group("reason") or "").strip()))
+    return markers
+
+
+def snapshot_marker_covers(marker: SnapshotMarker, line: int, lines: Sequence[str]) -> bool:
+    """On the store's line, or in the comment lines directly above it."""
+    if marker.line == line:
+        return True
+    if marker.line > line:
+        return False
+    return all(_comment_only(lines[index - 1]) for index in range(marker.line, line))
+
+
+def check_snapshot_marker(marker: SnapshotMarker, matcher: "NameMatcher") -> Optional[str]:
+    if not marker.parameter:
+        return "snapshot marker names no parameter"
+    if not marker.parameter.startswith("/") or not matcher.match(marker.parameter):
+        return f"snapshot marker names {marker.parameter}, which is not a schema parameter"
+    if not marker.reason:
+        return f"snapshot marker for {marker.parameter} gives no reason"
+    return None
+
+
 def _callback_body(text: str, name: str, is_python: bool) -> Optional[Tuple[int, str]]:
     if is_python:
         try:
@@ -1949,7 +2008,11 @@ def scan_workspace(workspace: Path, schema_file: Path, packages: Optional[List[P
             result.reads_found += module.reads_found
 
         markers = [m for rel, text in all_files.items() for m in find_markers(rel, text)]
+        snapshot_markers = [m for rel, text in all_files.items() for m in find_snapshot_markers(rel, text)]
+        snapshot_problems = {(m.path, m.line): check_snapshot_marker(m, matcher) for m in snapshot_markers}
+        file_lines = {rel: text.splitlines() for rel, text in all_files.items()}
         used_markers = set()
+        used_snapshot_markers = set()
         seen = set()
         for violation in package_violations:
             dedupe = (violation.path, violation.line, violation.parameter, violation.target, violation.kind)
@@ -1960,6 +2023,22 @@ def scan_workspace(workspace: Path, schema_file: Path, packages: Optional[List[P
             if matches and all(entry.constant for entry in matches):
                 result.allowed_constant.append(violation)
                 continue
+            snapshot = next(
+                (
+                    m for m in snapshot_markers
+                    if m.path == violation.path
+                    and m.parameter
+                    and fnmatch.fnmatchcase(violation.parameter, m.parameter)
+                    and snapshot_marker_covers(m, violation.line, file_lines.get(m.path, []))
+                ),
+                None,
+            )
+            if snapshot is not None:
+                used_snapshot_markers.add((snapshot.path, snapshot.line))
+                if snapshot_problems[(snapshot.path, snapshot.line)] is None:
+                    violation.marker = f"snapshot {snapshot.parameter}: {snapshot.reason}"
+                    result.allowed_snapshot.append(violation)
+                    continue
             marker = next(
                 (
                     m for m in markers
@@ -1980,6 +2059,16 @@ def scan_workspace(workspace: Path, schema_file: Path, packages: Optional[List[P
             if not matches:
                 result.unresolved.append(violation)
             result.violations.append(violation)
+        for snapshot in snapshot_markers:
+            problem = snapshot_problems[(snapshot.path, snapshot.line)]
+            if problem is not None:
+                result.marker_problems.append(MarkerProblem(snapshot.path, snapshot.line, problem))
+            elif (snapshot.path, snapshot.line) not in used_snapshot_markers:
+                result.marker_problems.append(MarkerProblem(
+                    snapshot.path, snapshot.line,
+                    f"snapshot marker for {snapshot.parameter} is not at or directly above "
+                    "a stored read of it",
+                ))
         for marker in markers:
             if (marker.path, marker.line) not in used_markers:
                 result.marker_problems.append(MarkerProblem(
@@ -2604,6 +2693,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             "violations": [v.as_dict() for v in result.violations],
             "allowed_constant": [v.as_dict() for v in result.allowed_constant],
             "allowed_marker": [v.as_dict() for v in result.allowed_marker],
+            "allowed_snapshot": [dict(v.as_dict(), marker=v.marker) for v in result.allowed_snapshot],
             "marker_problems": [vars(p) for p in result.marker_problems],
             "files_scanned": result.files_scanned,
             "reads_found": result.reads_found,
@@ -2616,6 +2706,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     print(f"files scanned: {result.files_scanned}, reads found: {result.reads_found}")
     print(f"stored constant reads (allowed): {len(result.allowed_constant)}")
     print(f"stored reads with a valid marker (allowed): {len(result.allowed_marker)}")
+    print(f"per-event snapshots with a valid marker (allowed): {len(result.allowed_snapshot)}")
     print(f"stored runtime-editable reads: {len(result.violations)}")
     for v in result.violations:
         print(f"  {v.path}:{v.line}  {v.parameter}  [{v.kind} -> {v.target}]  read at line {v.read_line}  {v.detail}")

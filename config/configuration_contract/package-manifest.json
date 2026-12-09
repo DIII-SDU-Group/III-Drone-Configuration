@@ -1,6 +1,6 @@
 {
   "schema": "iii.configuration-package/v1",
-  "manifest_id": "f63d1584eeb007ba78bffc1af5e57c6a506f8adb8efb4e518d1e9a98c1693dbc",
+  "manifest_id": "f3767a1a64db8ff2cd9949064c23efd2d770a9afdb1d9ff67b737f9e23fef5f8",
   "package_version": "2.2.0",
   "configuration_schema_version": 1,
   "compatibility": {
@@ -32,7 +32,7 @@
     },
     {
       "path": "schema/parameter_manifest.yaml",
-      "sha256": "f36f00ff77699df4c4c34d09d58b3a9960e02fbf5b0999a83d9f004ae6be7485"
+      "sha256": "8bf8ba4775fe9d5c9c6bf2edc9d9fc8f70b48234a6927d7a1caf379af025eaf3"
     },
     {
       "path": "tracked_defaults/real/default.yaml",

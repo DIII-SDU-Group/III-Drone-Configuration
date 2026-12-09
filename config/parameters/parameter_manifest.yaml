@@ -705,6 +705,7 @@ payload:
     gripper_command_serial_period_ms:
       type: int
       value: 500
+      constant: true
       min: 1
     charger_gripper_rpi_gpio_pin:
       type: int
@@ -759,10 +760,12 @@ payload:
     battery_voltage_avg_filter_size:
       type: int
       value: 10
+      constant: true
       min: 1
     charging_power_avg_filter_size:
       type: int
       value: 10
+      constant: true
       min: 1
 mission:
   use_nans_when_hovering:
