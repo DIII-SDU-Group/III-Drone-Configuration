@@ -25,6 +25,7 @@ setup(
         "console_scripts": [
             "configuration_server = iii_drone_configuration.configuration_server_node:main",
             "configuration_client = iii_drone_configuration.configuration_client_node:main",
+            "parameter_read_report = iii_drone_configuration.parameter_read_report:main",
         ],
     },
 )

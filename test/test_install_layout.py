@@ -14,6 +14,7 @@ def test_configuration_executables_are_installed_and_executable():
     expected = (
         "configuration_server",
         "configuration_client",
+        "parameter_read_report",
         "configuration_server_node.py",
         "configuration_client_node.py",
     )

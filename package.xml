@@ -18,6 +18,7 @@
   <depend>rclcpp_lifecycle</depend>
   <depend>rcl_interfaces</depend>
   <depend>std_msgs</depend>
+  <depend>std_srvs</depend>
   <depend>builtin_interfaces</depend>
   <depend>iii_drone_interfaces</depend>
 

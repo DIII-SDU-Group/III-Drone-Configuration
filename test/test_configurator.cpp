@@ -191,3 +191,42 @@ TYPED_TEST(ConfiguratorTypedTest, CreatesLiveConfigurations)
     EXPECT_DOUBLE_EQ(configuration->GetParameter("/control/gains/p").as_double(), 3.0);
     EXPECT_EQ(configurator->GetConfiguration("controller")->name(), "controller");
 }
+
+TYPED_TEST(ConfiguratorTypedTest, TracksReadsAndChangesForTheFreshnessReport)
+{
+    auto * configurator = new Configurator<TypeParam>(this->node_, this->node_->get_name());
+
+    configurator->DeclareParameters(
+        {"/control/gains/p", "/control/gains/i", "/control/immutable_name"},
+        {
+            rclcpp::ParameterType::PARAMETER_DOUBLE,
+            rclcpp::ParameterType::PARAMETER_DOUBLE,
+            rclcpp::ParameterType::PARAMETER_STRING,
+        }
+    );
+    ASSERT_NO_THROW(configurator->validate());
+    auto configuration = configurator->CreateConfiguration(
+        "view",
+        {configuration_entry_t("/control/gains/p", rclcpp::ParameterType::PARAMETER_DOUBLE)}
+    );
+
+    // One read through the Configurator, one through a derived view.
+    (void)configurator->GetParameter("/control/gains/i");
+    (void)configuration->GetParameter("/control/gains/p");
+    auto report = configurator->ReadReportJson();
+    EXPECT_NE(report.find(R"("read_once":["/control/gains/i","/control/gains/p"])"), std::string::npos) << report;
+    EXPECT_NE(report.find(R"("never_read":["/control/immutable_name"])"), std::string::npos) << report;
+    EXPECT_NE(report.find(R"("stale_after_change":[])"), std::string::npos) << report;
+    EXPECT_NE(report.find(R"("name":"/control/immutable_name","constant":true,"reads":0)"), std::string::npos) << report;
+
+    // A change is stale until the node reads the parameter again.
+    ASSERT_TRUE(this->node_->set_parameter(rclcpp::Parameter("/control/gains/p", 3.0)).successful);
+    report = configurator->ReadReportJson();
+    EXPECT_NE(report.find(R"("stale_after_change":["/control/gains/p"])"), std::string::npos) << report;
+    EXPECT_NE(report.find(R"("changes":1)"), std::string::npos) << report;
+
+    EXPECT_DOUBLE_EQ(configuration->GetParameter("/control/gains/p").as_double(), 3.0);
+    report = configurator->ReadReportJson();
+    EXPECT_NE(report.find(R"("stale_after_change":[])"), std::string::npos) << report;
+    EXPECT_NE(report.find(R"("read_once":["/control/gains/i"])"), std::string::npos) << report;
+}

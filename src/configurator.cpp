@@ -5,10 +5,15 @@
 #include <rclcpp_lifecycle/lifecycle_node.hpp>
 
 #include <rcl_interfaces/msg/parameter_descriptor.hpp>
+#include <std_srvs/srv/trigger.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <iomanip>
+#include <map>
+#include <sstream>
 #include <stdexcept>
 
 using namespace iii_drone::configuration;
@@ -26,6 +31,54 @@ std::string ExpandHome(const std::string & path)
     return path;
 }
 
+std::int64_t SteadyNowNs()
+{
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()
+    ).count();
+}
+
+std::string JsonString(const std::string & value)
+{
+    std::ostringstream out;
+    out << '"';
+    for (const char c : value) {
+        switch (c) {
+            case '"': out << "\\\""; break;
+            case '\\': out << "\\\\"; break;
+            case '\n': out << "\\n"; break;
+            default:
+                if (static_cast<unsigned char>(c) < 0x20) {
+                    out << "\\u" << std::hex << std::setw(4) << std::setfill('0')
+                        << static_cast<int>(c) << std::dec;
+                } else {
+                    out << c;
+                }
+        }
+    }
+    out << '"';
+    return out.str();
+}
+
+std::string JsonAge(std::int64_t now_ns, std::int64_t then_ns)
+{
+    if (then_ns == 0) {
+        return "null";
+    }
+    std::ostringstream out;
+    out << std::fixed << std::setprecision(3) << static_cast<double>(now_ns - then_ns) * 1.0e-9;
+    return out.str();
+}
+
+std::string JsonList(const std::vector<std::string> & names)
+{
+    std::string out = "[";
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        out += (i == 0 ? "" : ",") + JsonString(names[i]);
+    }
+    return out + "]";
+}
+
 }  // namespace
 
 template <typename nodeT>
@@ -36,6 +89,7 @@ Configurator<nodeT>::Configurator(
 ) : node_(node), after_parameter_change_callback_(after_parameter_change_callback)
 {
     (void)node_name;
+    created_ns_ = SteadyNowNs();
 
     schema_file_path_ = resolveSchemaFilePath();
     try {
@@ -61,6 +115,29 @@ Configurator<nodeT>::Configurator(
         std::bind(&Configurator<nodeT>::onSetParametersCallback, this, std::placeholders::_1)
     );
 
+    post_set_parameters_callback_handle_ = node_->add_post_set_parameters_callback(
+        std::bind(&Configurator<nodeT>::postSetParametersCallback, this, std::placeholders::_1)
+    );
+
+    try {
+        read_report_service_ = node_->template create_service<std_srvs::srv::Trigger>(
+            "~/parameter_read_report",
+            [this](
+                const std::shared_ptr<std_srvs::srv::Trigger::Request>,
+                std::shared_ptr<std_srvs::srv::Trigger::Response> response
+            ) {
+                response->success = true;
+                response->message = ReadReportJson();
+            }
+        );
+    } catch (const std::exception & ex) {
+        // A second Configurator on the same node keeps the first one's report.
+        RCLCPP_WARN(
+            node_->get_logger(),
+            "Configurator: parameter read report service unavailable: %s", ex.what()
+        );
+    }
+
     if (!managed_parameter_names_.empty() && !managed_node_announced_) {
         announceManagedNode();
     }
@@ -78,6 +155,13 @@ Configurator<nodeT>::~Configurator()
         node_->remove_on_set_parameters_callback(on_set_parameters_callback_handle_.get());
         on_set_parameters_callback_handle_.reset();
     }
+
+    if (post_set_parameters_callback_handle_) {
+        node_->remove_post_set_parameters_callback(post_set_parameters_callback_handle_.get());
+        post_set_parameters_callback_handle_.reset();
+    }
+
+    read_report_service_.reset();
 
     managed_parameter_names_.clear();
     configurations_.clear();
@@ -102,6 +186,7 @@ std::vector<rclcpp::Parameter> Configurator<nodeT>::GetParameters(const std::vec
         if (!node_->get_parameter(full_name, parameter)) {
             throw std::runtime_error("Configurator::GetParameters(): Missing declared parameter " + full_name);
         }
+        recordReadLocked(full_name);
         parameters.push_back(parameter);
     }
 
@@ -142,6 +227,11 @@ void Configurator<nodeT>::DeclareParameters(
         if (std::find(managed_parameter_names_.begin(), managed_parameter_names_.end(), full_name) == managed_parameter_names_.end()) {
             managed_parameter_names_.push_back(full_name);
         }
+        if (read_records_.find(full_name) == read_records_.end()) {
+            auto record = std::make_unique<ReadRecord>();
+            record->constant = schema_validator_.GetParameter(full_name).constant;
+            read_records_.emplace(full_name, std::move(record));
+        }
     }
 }
 
@@ -159,6 +249,8 @@ Configuration::SharedPtr Configurator<nodeT>::CreateConfiguration(
             if (!node_->get_parameter(full_name, parameter)) {
                 throw std::runtime_error("Configuration getter could not read parameter " + full_name);
             }
+            std::shared_lock<std::shared_mutex> lock(parameters_mutex_);
+            recordReadLocked(full_name);
             return parameter;
         }
     );
@@ -231,6 +323,86 @@ void Configurator<nodeT>::validate() const
     if (!managed_node_announced_) {
         const_cast<Configurator<nodeT> *>(this)->announceManagedNode();
     }
+}
+
+template <typename nodeT>
+void Configurator<nodeT>::recordReadLocked(const std::string & parameter_full_name) const
+{
+    const auto it = read_records_.find(parameter_full_name);
+    if (it == read_records_.end()) {
+        return;
+    }
+    it->second->last_read_ns.store(SteadyNowNs(), std::memory_order_relaxed);
+    it->second->read_count.fetch_add(1, std::memory_order_relaxed);
+}
+
+template <typename nodeT>
+void Configurator<nodeT>::postSetParametersCallback(const std::vector<rclcpp::Parameter> & parameters)
+{
+    std::shared_lock<std::shared_mutex> lock(parameters_mutex_);
+    const auto now_ns = SteadyNowNs();
+    for (const auto & parameter : parameters) {
+        const auto it = read_records_.find(parameter.get_name());
+        if (it == read_records_.end()) {
+            continue;
+        }
+        it->second->reads_at_change.store(
+            it->second->read_count.load(std::memory_order_relaxed), std::memory_order_relaxed);
+        it->second->last_change_ns.store(now_ns, std::memory_order_relaxed);
+        it->second->change_count.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
+template <typename nodeT>
+std::string Configurator<nodeT>::ReadReportJson() const
+{
+    std::shared_lock<std::shared_mutex> lock(parameters_mutex_);
+    const auto now_ns = SteadyNowNs();
+    std::map<std::string, const ReadRecord *> sorted;
+    for (const auto & [name, record] : read_records_) {
+        sorted.emplace(name, record.get());
+    }
+
+    std::vector<std::string> stale_after_change;
+    std::vector<std::string> read_once;
+    std::vector<std::string> never_read;
+    std::ostringstream parameters;
+    bool first = true;
+    for (const auto & [name, record] : sorted) {
+        const auto reads = record->read_count.load(std::memory_order_relaxed);
+        const auto changes = record->change_count.load(std::memory_order_relaxed);
+        const bool read_since_change =
+            changes == 0 || reads > record->reads_at_change.load(std::memory_order_relaxed);
+        if (!record->constant) {
+            if (!read_since_change) {
+                stale_after_change.push_back(name);
+            }
+            if (reads == 1) {
+                read_once.push_back(name);
+            }
+        }
+        if (reads == 0) {
+            never_read.push_back(name);
+        }
+        parameters << (first ? "" : ",") << "{\"name\":" << JsonString(name)
+            << ",\"constant\":" << (record->constant ? "true" : "false")
+            << ",\"reads\":" << reads
+            << ",\"last_read_age_s\":" << JsonAge(now_ns, record->last_read_ns.load(std::memory_order_relaxed))
+            << ",\"changes\":" << changes
+            << ",\"last_change_age_s\":" << JsonAge(now_ns, record->last_change_ns.load(std::memory_order_relaxed))
+            << ",\"read_since_change\":" << (read_since_change ? "true" : "false") << "}";
+        first = false;
+    }
+
+    std::ostringstream out;
+    out << "{\"node\":" << JsonString(node_->get_fully_qualified_name())
+        << ",\"implementation\":\"cpp\""
+        << ",\"since_configure_s\":" << JsonAge(now_ns, created_ns_)
+        << ",\"parameters\":[" << parameters.str() << "]"
+        << ",\"stale_after_change\":" << JsonList(stale_after_change)
+        << ",\"read_once\":" << JsonList(read_once)
+        << ",\"never_read\":" << JsonList(never_read) << "}";
+    return out.str();
 }
 
 template <typename nodeT>

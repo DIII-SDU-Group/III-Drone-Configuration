@@ -36,6 +36,7 @@ find_package(rclcpp_lifecycle REQUIRED)
 find_package(rcl_interfaces REQUIRED)
 find_package(rclpy REQUIRED)
 find_package(std_msgs REQUIRED)
+find_package(std_srvs REQUIRED)
 find_package(builtin_interfaces REQUIRED)
 find_package(iii_drone_interfaces REQUIRED)
 find_package(Python3 REQUIRED COMPONENTS Interpreter Development)
@@ -138,6 +139,7 @@ ament_target_dependencies(iii_drone_configuration_lib
   rclcpp_lifecycle
   rcl_interfaces
   std_msgs
+  std_srvs
   iii_drone_interfaces
 )
 
@@ -212,6 +214,7 @@ set(python_programs
 set(python_entrypoint_wrappers
   "${PROJECT_SOURCE_DIR}/scripts/configuration_server"
   "${PROJECT_SOURCE_DIR}/scripts/configuration_client"
+  "${PROJECT_SOURCE_DIR}/scripts/parameter_read_report"
 )
 
 install(
@@ -414,6 +417,27 @@ if(BUILD_TESTING)
   ament_add_pytest_test(
     test_python_tuning
     "${PROJECT_SOURCE_DIR}/test/test_tuning.py"
+    APPEND_ENV
+      PYTHONPATH=${PROJECT_SOURCE_DIR}:${CMAKE_CURRENT_BINARY_DIR}:$ENV{PYTHONPATH}
+  )
+
+  # Runtime parameter-freshness probe (real ROS) in a coordinated domain.
+  ament_add_pytest_test(
+    test_python_parameter_read_tracking
+    "${PROJECT_SOURCE_DIR}/test/test_parameter_read_tracking.py"
+    RUNNER "${PROJECT_SOURCE_DIR}/test/ros_domain_isolated_runner.py"
+    TIMEOUT 120
+    APPEND_ENV
+      PYTHONPATH=${PROJECT_SOURCE_DIR}:${CMAKE_CURRENT_BINARY_DIR}:$ENV{PYTHONPATH}
+    ENV
+      III_CONFIGURATOR_MANAGED_TEST_NODE=${CMAKE_CURRENT_BINARY_DIR}/configurator_managed_test_node
+  )
+
+  # Static parameter-freshness scan of every III package's managed nodes.
+  ament_add_pytest_test(
+    test_python_parameter_freshness_static
+    "${PROJECT_SOURCE_DIR}/test/test_parameter_freshness_static.py"
+    TIMEOUT 180
     APPEND_ENV
       PYTHONPATH=${PROJECT_SOURCE_DIR}:${CMAKE_CURRENT_BINARY_DIR}:$ENV{PYTHONPATH}
   )
