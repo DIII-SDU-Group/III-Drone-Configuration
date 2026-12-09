@@ -14,13 +14,17 @@
     /perception/pl_mapper/alive_cnt_low_thresh: 0
     /perception/pl_mapper/alive_cnt_high_thresh: 60
     /perception/pl_mapper/alive_cnt_ceiling: 150
-    /perception/pl_mapper/min_point_dist: 0.25
+    # Field-tuned 2026-12-08 (back-synced from the Pi's living set): radar
+    # returns this close to the sensor are rejected.
+    /perception/pl_mapper/min_point_dist: 0.5
     /perception/pl_mapper/max_point_dist: 20.0
     /perception/pl_mapper/view_cone_slope: 0.7
-    /perception/pl_mapper/strict_min_point_dist: 0.5
+    /perception/pl_mapper/strict_min_point_dist: 0.75
     /perception/pl_mapper/strict_max_point_dist: 18.0
     /perception/pl_mapper/strict_view_cone_slope: 0.75
-    /perception/pl_mapper/matching_line_max_dist: 2.0
+    # 3.0 decided 2026-12-08; the Pi ran 3.1 because the GUI editor rejected
+    # 3.0 as an integer (field follow-up 12).
+    /perception/pl_mapper/matching_line_max_dist: 3.0
     # Returns closer than this to each other in one radar scan are one cable
     # (split detections, a thick conductor, a bundle): one measurement, their
     # centroid. Keep it below half the narrowest phase spacing. 0: off.
@@ -96,7 +100,8 @@
     # line PID controls the cross-line and yaw errors and locks the conductor;
     # along-cable control is off.
     /control/maneuver_controller/cable_landing_controller_type: line_pid
-    /control/maneuver_controller/cable_landing_line_pid_ascent_velocity: 0.20
+    # Doubled 2026-12-08 (P3, 15:31Z) against the gripper not latching.
+    /control/maneuver_controller/cable_landing_line_pid_ascent_velocity: 0.4
     /control/maneuver_controller/cable_landing_line_pid_max_along_velocity: 0.01
     /control/maneuver_controller/cable_landing_line_pid_max_cross_velocity: 0.12
     /control/maneuver_controller/cable_landing_line_pid_max_yaw_rate: 0.35
@@ -123,19 +128,20 @@
     /control/maneuver_controller/fly_to_object_target_low_pass_time_constant_s: 1.0
     # Real mmWave detections may also drop individual frames near the conductor.
     /control/maneuver_controller/fly_to_object_target_loss_grace_s: 5.0
-    /control/maneuver_controller/cable_landing_target_upwards_velocity: 0.5
+    /control/maneuver_controller/cable_landing_target_upwards_velocity: 0.9
     /control/dt: 0.2
     /control/trajectory_generator/cable_aware_grid_resolution_m: 0.5
     /control/trajectory_generator/cable_aware_grid_margin_m: 3.0
     /control/trajectory_generator/cable_aware_clearance_m: 2.5
     /control/trajectory_generator/cable_aware_max_astar_expansions: 50000
-    /control/trajectory_interpolator/interpolation_avg_velocity_m_s: 0.45
-    /control/trajectory_interpolator/interpolation_avg_yaw_rate_rad_s: 0.5
-    /control/trajectory_interpolator/interpolation_max_velocity_m_s: 0.45
-    /control/trajectory_interpolator/interpolation_max_acceleration_m_s2: 0.5
-    /control/trajectory_interpolator/interpolation_max_jerk_m_s3: 1.0
-    /control/trajectory_interpolator/interpolation_max_yaw_rate_rad_s: 0.75
-    /control/trajectory_interpolator/interpolation_max_yaw_acceleration_rad_s2: 0.75
+    # Field-tuned 2026-12-08: the accepted FTP speed standard.
+    /control/trajectory_interpolator/interpolation_avg_velocity_m_s: 2.1
+    /control/trajectory_interpolator/interpolation_avg_yaw_rate_rad_s: 0.7
+    /control/trajectory_interpolator/interpolation_max_velocity_m_s: 2.1
+    /control/trajectory_interpolator/interpolation_max_acceleration_m_s2: 1.2
+    /control/trajectory_interpolator/interpolation_max_jerk_m_s3: 1.5
+    /control/trajectory_interpolator/interpolation_max_yaw_rate_rad_s: 0.9
+    /control/trajectory_interpolator/interpolation_max_yaw_acceleration_rad_s2: 0.9
     /control/trajectory_interpolator/reference_trajectory_length_N: 10
     /payload/charger_gripper/gripper_command_only: false
     /payload/charger_gripper/gripper_command_interface: serial
