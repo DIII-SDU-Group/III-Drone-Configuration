@@ -2045,3 +2045,94 @@ def test_a_node_restarted_in_its_process_is_set_to_the_values_applied_while_the_
 
     assert node == {"/control/gains/p": 4.0, "/control/mode": "manual"}
     assert server.node_registry["/control/node"].values == node
+
+
+def _write_snapshot(tmp_path, name, values):
+    snapshot = _snapshot_path(tmp_path, f"snapshots/{name}")
+    snapshot.parent.mkdir(parents=True, exist_ok=True)
+    snapshot.write_text(yaml.safe_dump({"/**": {"ros__parameters": values}}), encoding="utf-8")
+    return snapshot
+
+
+def _load(server, name, *, set_as_default=False):
+    return server.load_parameters_callback(
+        SimpleNamespace(file=name, set_as_default=set_as_default),
+        SimpleNamespace(success=False, message=""),
+    )
+
+
+def test_a_loaded_snapshot_is_what_the_next_boot_reads(configured_server, monkeypatch):
+    from iii_drone_configuration.schema_utils import resolve_active_parameter_file
+
+    server, tmp_path = configured_server
+    monkeypatch.setattr(server, "_get_node_fq_names", lambda: [])
+    _write_snapshot(tmp_path, "field.yaml", {"/control/gains/p": 3.25, "/control/mode": "manual"})
+
+    loaded = _load(server, "field.yaml")
+
+    assert loaded.success, loaded.message
+    assert server.current_parameter_file == "snapshots/field.yaml"
+    # The active set the selector names exists and holds every durable value.
+    active = resolve_active_parameter_file("sim")
+    assert active.is_file() and active.name.startswith("runtime_parameters_")
+    assert _active_set_values(server) == pytest.approx(server._effective_boot_values())
+    assert _active_set_values(server)["/control/gains/p"] == 3.25
+    assert server._runtime_snapshot_file_name == f"snapshots/{active.name}"
+    server.begin_shutdown()
+
+    # III boots again: the restarted server and every node read the loaded values.
+    restarted = _restart(monkeypatch, "configuration_server_after_load")
+    try:
+        assert resolve_active_parameter_file("sim") == active
+        assert restarted.server_values["/control/gains/p"] == 3.25
+        assert restarted.server_values["/control/mode"] == "manual"
+    finally:
+        restarted.begin_shutdown()
+        restarted.destroy_node()
+
+
+def test_a_write_after_a_load_replaces_the_runtime_snapshot_it_kept(configured_server, monkeypatch):
+    server, tmp_path = configured_server
+    monkeypatch.setattr(server, "_get_node_fq_names", lambda: [])
+    _write_snapshot(tmp_path, "field.yaml", {"/control/gains/p": 3.25})
+    assert _load(server, "field.yaml").success
+    kept = _snapshot_path(tmp_path, server._runtime_snapshot_file_name)
+    assert kept.is_file()
+
+    revision = server._require_tuning_store().status()["revision"]
+    response, _result = _apply(
+        server,
+        request_id="after-load",
+        revision=revision,
+        edits=[{"node_id": "control", "name": "/control/gains/p", "value": 4.5}],
+    )
+
+    assert response.success, response.message
+    assert not kept.exists()  # replaced, not leaked
+    assert _active_set_values(server)["/control/gains/p"] == 4.5
+
+
+def test_a_snapshot_loaded_as_default_holds_every_durable_value(configured_server, monkeypatch):
+    server, tmp_path = configured_server
+    monkeypatch.setattr(server, "_get_node_fq_names", lambda: [])
+    partial = _write_snapshot(tmp_path, "partial.yaml", {"/control/gains/p": 2.0})
+
+    loaded = _load(server, "partial.yaml", set_as_default=True)
+
+    assert loaded.success, loaded.message
+    assert _bootstrap_default_snapshot_file(tmp_path) == "snapshots/partial.yaml"
+    values = yaml.safe_load(partial.read_text())["/**"]["ros__parameters"]
+    assert values == pytest.approx(server._effective_boot_values())
+    assert values["/control/gains/p"] == 2.0
+    assert server._runtime_snapshot_file_name is None
+    assert not list(_snapshot_path(tmp_path, "snapshots").glob("runtime_parameters_*.yaml"))
+
+
+def test_the_active_set_is_never_deleted(configured_server):
+    server, tmp_path = configured_server
+    server._set_default_snapshot_file("snapshots/runtime_parameters_kept.yaml")
+    kept = _write_snapshot(tmp_path, "runtime_parameters_kept.yaml", {"/control/gains/p": 1.5})
+
+    server._delete_runtime_snapshot_file("snapshots/runtime_parameters_kept.yaml")
+
+    assert kept.is_file()

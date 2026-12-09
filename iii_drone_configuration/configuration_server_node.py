@@ -1329,10 +1329,29 @@ class ConfigurationServer(Node):
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         return f"{self._RUNTIME_SNAPSHOT_PREFIX}{timestamp}.yaml"
 
+    def _is_active_set(self, file_name: Optional[str]) -> bool:
+        """Whether the profile's selector names this set: the file a boot reads."""
+        if not file_name:
+            return False
+        try:
+            reference = self._normalize_parameter_file_reference(
+                file_name, default_subdir="snapshots"
+            )
+            return reference == self._default_snapshot_file_name()
+        except Exception:
+            return False
+
     def _delete_runtime_snapshot_file(self, file_name: Optional[str]) -> None:
         if not file_name or not Path(file_name).name.startswith(
             self._RUNTIME_SNAPSHOT_PREFIX
         ):
+            return
+        if self._is_active_set(file_name):
+            # Never delete the set a boot reads: the next boot would fall back
+            # to the tracked default without a word.
+            self.get_logger().warning(
+                f"Kept runtime parameter snapshot {file_name}: it is the active set"
+            )
             return
 
         try:
@@ -2282,25 +2301,39 @@ class ConfigurationServer(Node):
                     )
                     return response
 
-            # The requested file is now the authoritative description of the
-            # durable values, even when it already matched and no transaction
-            # was required.  Do not leave a generated runtime snapshot (or the
-            # previous boot default) falsely reported as the loaded snapshot.
+            # The requested file is now reported as the loaded snapshot, even
+            # when it already matched and no transaction was required. The
+            # active set (the selector, what the next boot reads) keeps the
+            # durable values: the runtime snapshot the transaction wrote, or
+            # the set already active. A runtime snapshot the selector still
+            # names is kept and tracked, so the next write replaces it.
             previous_runtime_file_name = self._runtime_snapshot_file_name
             self.current_parameter_file = file_reference
-            self._runtime_snapshot_file_name = None
-            if previous_runtime_file_name != file_reference:
-                self._delete_runtime_snapshot_file(previous_runtime_file_name)
+            if not self._is_active_set(previous_runtime_file_name):
+                self._runtime_snapshot_file_name = None
+                if previous_runtime_file_name != file_reference:
+                    self._delete_runtime_snapshot_file(previous_runtime_file_name)
 
             if request.set_as_default:
                 active_reference = self.current_parameter_file
                 active_path = resolve_parameter_set_path(
                     self._profile_name, active_reference
                 )
+                # The default must hold every durable value: a snapshot that
+                # names only some parameters would boot the rest at their
+                # schema defaults. Complete it with the values now in force.
+                if self._load_parameter_values_from_path(active_path) != self._effective_boot_values():
+                    self._write_snapshot_file(
+                        active_reference, overwrite=True, validate_live_nodes=False
+                    )
+                previous_runtime_file_name = self._runtime_snapshot_file_name
                 self._set_default_snapshot_file(active_reference)
                 self._mark_current_configuration_as_default_baseline(
                     active_reference, active_path
                 )
+                self._runtime_snapshot_file_name = None
+                if previous_runtime_file_name != active_reference:
+                    self._delete_runtime_snapshot_file(previous_runtime_file_name)
 
             response.success = True
             response.message = (
