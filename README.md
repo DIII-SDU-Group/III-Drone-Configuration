@@ -309,6 +309,6 @@ not propagate or mutate configuration.
 
 ## Notes
 
-- `config/parameters/parameters.yaml` still exists as a compatibility artifact. The active schema source is the authenticated installed copy of `parameter_manifest.yaml`.
+- The schema source is `config/parameters/parameter_manifest.yaml`, used as the authenticated installed copy.
 - The package currently supports both C++ and Python validation paths.
 - Nodes should declare managed parameters explicitly in code. There is no central preset registry anymore.

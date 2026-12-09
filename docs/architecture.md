@@ -171,7 +171,6 @@ It is not part of mandatory startup anymore.
 
 ### Immutable contract and reconciliation support
 
-- `config/parameters/parameters.yaml`
 - `config/parameters/parameter_manifest.yaml`
 - `config/configuration_contract/`
 - `iii_drone_configuration/installed_contracts.py`
@@ -179,7 +178,7 @@ It is not part of mandatory startup anymore.
 - `iii_drone_configuration/tuning.py`
 
 `parameter_manifest.yaml` is captured into the installed contract and is never
-propagated into writable state as a mutable schema copy. `parameters.yaml` remains
-only as a declared compatibility artifact. The retired `scripts/install.sh` and
+propagated into writable state as a mutable schema copy. It is the only schema
+file (the `parameters.yaml` compatibility copy is gone). The retired `scripts/install.sh` and
 `scripts/update_installed_parameters.py` entry points fail with status 64 and name
 the canonical `iii config sim` replacement; neither mutates files.

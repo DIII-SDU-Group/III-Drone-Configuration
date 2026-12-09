@@ -4,7 +4,6 @@
     /perception/hough_transformer/canny_low_threshold: 50
     /perception/hough_transformer/canny_ratio: 4
     /perception/hough_transformer/canny_kernel_size: 3
-    /perception/hough_transformer/n_lines_include: 8
     /perception/hough_transformer/image_transport: raw
     /perception/pl_dir_computer/kf_r: 0.999
     /perception/pl_dir_computer/kf_q: 0.001
@@ -55,11 +54,8 @@
     /perception/pl_mapper/overwrite_non_FOV_line_positions_from_inter_pos: true
     /control/maneuver_controller/ground_estimate_window_size: 10
     /control/maneuver_controller/ground_estimate_update_period_ms: 50
-    /control/maneuver_controller/ground_estimate_initial_delay_s: 2.0
     /control/maneuver_controller/landed_altitude_threshold: 0.1
-    /control/maneuver_controller/landed_altitude_threshold_on_start: 1.0
     /control/maneuver_controller/on_cable_max_euc_distance: 0.1
-    /control/maneuver_controller/fail_on_unable_to_locate: false
     /control/maneuver_controller/combined_drone_awareness_pub_period_ms: 500
     /control/maneuver_controller/maneuver_publish_period_ms: 100
     /control/maneuver_controller/maneuver_register_update_timeout_s: 0.5
@@ -67,7 +63,6 @@
     /control/maneuver_controller/maneuver_queue_size: 5
     /control/maneuver_controller/maneuver_execution_period_ms: 50
     /control/maneuver_controller/reference_stream_timeout_ms: 1500
-    /control/maneuver_controller/reference_callback_provider_publish_period_ms: 100
     /control/maneuver_controller/maneuver_completion_token_acquisition_timeout_s: 0.1
     /control/maneuver_controller/use_nans_when_hovering: true
     /control/maneuver_controller/no_maneuver_idle_cnt_s: 5.0
@@ -160,8 +155,6 @@
     /payload/charger_gripper/gripper_command_interface: serial
     /payload/charger_gripper/gripper_open_command: 0
     /payload/charger_gripper/gripper_close_command: 1
-    /payload/charger_gripper/gripper_command_complete_poll_interval_ms: 100
-    /payload/charger_gripper/gripper_command_complete_timeout_ms: 1000
     /payload/charger_gripper/charger_gripper_serial_port: /dev/iii/charger-gripper
     /payload/charger_gripper/charger_gripper_serial_baudrate: 115200
     /payload/charger_gripper/charger_gripper_serial_timeout: 0.1
