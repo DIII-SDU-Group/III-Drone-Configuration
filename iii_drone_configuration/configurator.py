@@ -153,7 +153,7 @@ class Configurator:
         if self._post_set_callback is not None:
             try:
                 self.node.remove_post_set_parameters_callback(self._post_set_callback)
-            except ValueError:
+            except ValueError:  # silent: teardown or cleanup, best effort
                 pass
             self._post_set_callback = None
 

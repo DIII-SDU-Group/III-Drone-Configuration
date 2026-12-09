@@ -349,6 +349,12 @@ if(BUILD_TESTING)
       PYTHONPATH=${PROJECT_SOURCE_DIR}:${CMAKE_CURRENT_BINARY_DIR}:$ENV{PYTHONPATH}
   )
 
+  # The workspace logging lint (docs/logging-conventions.md).
+  ament_add_pytest_test(
+    test_python_logging_lint
+    "${PROJECT_SOURCE_DIR}/test/test_logging_lint.py"
+  )
+
   ament_add_pytest_test(
     test_python_installed_contracts
     "${PROJECT_SOURCE_DIR}/test/test_installed_contracts.py"

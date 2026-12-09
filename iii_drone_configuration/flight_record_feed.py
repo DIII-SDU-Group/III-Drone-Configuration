@@ -88,7 +88,7 @@ def file_sha256(path: Path | str | None) -> str | None:
         return None
     try:
         return hashlib.sha256(Path(path).read_bytes()).hexdigest()
-    except OSError:
+    except OSError:  # silent: absent or unreadable; the fallback stands in
         return None
 
 

@@ -320,7 +320,7 @@ def _atomic_bytes(path: Path, data: bytes, *, mode: int = 0o640) -> None:
     except Exception:
         try:
             os.unlink(temporary)
-        except FileNotFoundError:
+        except FileNotFoundError:  # silent: teardown or cleanup, best effort
             pass
         raise
 
