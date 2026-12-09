@@ -1,6 +1,7 @@
 from pathlib import Path
 import shutil
 
+import pytest
 import yaml
 
 from iii_drone_configuration.installed_contracts import load_installed_contract
@@ -24,6 +25,11 @@ def _cpp_function(source: str, signature: str) -> str:
     raise AssertionError(f"unterminated C++ function: {signature}")
 
 
+@pytest.mark.skipif(
+    not (CORE / "package.xml").is_file(),
+    reason=f"needs the III-Drone-Core sources beside this package ({CORE}): a workspace checkout with its "
+    "submodules (a worktree without them checks out none)",
+)
 def test_cable_takeoff_pose_norm_threshold_is_profile_scoped_and_consistent():
     schema = yaml.safe_load((CONFIG / "parameters" / "parameters.yaml").read_text())
     manifest = yaml.safe_load((CONFIG / "parameters" / "parameter_manifest.yaml").read_text())

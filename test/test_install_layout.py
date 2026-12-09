@@ -1,15 +1,27 @@
 from pathlib import Path
 import os
 
+import pytest
 from ament_index_python.packages import get_package_prefix, get_package_share_directory
+
+CHECKOUT = Path(__file__).resolve().parents[3]
+
+
+def _installed_from_this_checkout() -> Path:
+    """The install of iii_drone_configuration, when it was built from this checkout.
+
+    A worktree run against the main workspace's install (an underlay built
+    from other sources) cannot judge this checkout's install layout.
+    """
+    prefix = Path(get_package_prefix("iii_drone_configuration")).resolve()
+    if CHECKOUT not in prefix.parents:
+        pytest.skip(f"the installed iii_drone_configuration ({prefix}) is not built from this checkout "
+                    f"({CHECKOUT}): build it here (colcon build --install-base {CHECKOUT}/install) to check it")
+    return prefix
 
 
 def test_configuration_executables_are_installed_and_executable():
-    libexec_dir = (
-        Path(get_package_prefix("iii_drone_configuration"))
-        / "lib"
-        / "iii_drone_configuration"
-    )
+    libexec_dir = _installed_from_this_checkout() / "lib" / "iii_drone_configuration"
 
     expected = (
         "configuration_server",

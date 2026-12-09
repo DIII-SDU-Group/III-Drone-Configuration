@@ -89,7 +89,8 @@ REQUIRED_PACKAGES = ("III-Drone-Core", "III-Drone-Mission", "III-Drone-Simulatio
 
 @pytest.fixture(scope="module")
 def workspace_scan():
-    missing = [name for name in REQUIRED_PACKAGES if not (WORKSPACE / "src" / name).is_dir()]
+    # An uninitialized submodule is an empty folder: a package needs its package.xml.
+    missing = [name for name in REQUIRED_PACKAGES if not (WORKSPACE / "src" / name / "package.xml").is_file()]
     if missing:
         pytest.skip(f"not a III-Drone workspace checkout ({WORKSPACE}): missing {missing}")
     return scan.scan_workspace(WORKSPACE, SCHEMA)

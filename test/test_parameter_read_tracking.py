@@ -159,10 +159,16 @@ def test_python_configurator_node_rereads_after_change(schema_env):
 
 
 def _cpp_test_node() -> Path:
+    """The C++ test node colcon test names, or the one built in this checkout."""
     configured = os.environ.get("III_CONFIGURATOR_MANAGED_TEST_NODE")
-    if not configured or not Path(configured).exists():
-        pytest.skip("configurator_managed_test_node is not built")
-    return Path(configured)
+    if configured:
+        assert Path(configured).exists(), f"Missing C++ test executable at {configured}"
+        return Path(configured)
+    built = Path(__file__).resolve().parents[3] / "build" / "iii_drone_configuration" / "configurator_managed_test_node"
+    if not built.exists():
+        pytest.skip(f"the C++ test node is not built in this checkout ({built}): run colcon test, or build "
+                    "iii_drone_configuration with --build-base <checkout>/build")
+    return built
 
 
 @pytest.mark.parametrize("node_type", ["node", "lifecycle"])

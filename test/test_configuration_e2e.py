@@ -296,6 +296,11 @@ def test_cpp_managed_node_discovers_and_syncs_with_server(running_graph, cpp_nod
     harness, server, client_node, _ = running_graph
 
     executable = _resolve_cpp_test_executable()
+    if not executable.exists() and not os.environ.get("III_CONFIGURATOR_MANAGED_TEST_NODE"):
+        # colcon test names the executable it built; a plain pytest run of an
+        # unbuilt checkout (a worktree) has none to start.
+        pytest.skip(f"the C++ test node is not built in this checkout ({executable}): run colcon test, or "
+                    "build iii_drone_configuration with --build-base <checkout>/build")
     assert executable.exists(), f"Missing C++ test executable at {executable}"
 
     node_name = f"cpp_managed_{cpp_node_type}"
