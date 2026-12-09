@@ -9,6 +9,57 @@ import rclpy
 TEST_SCHEMA_FILE = Path(__file__).resolve().parent / "resources" / "test_parameter_manifest.yaml"
 
 
+class FakeArmingHolds:
+    """III's arming authority as the configuration server sees it, without ROS.
+
+    Every server built in a test gets one (``fake_arming_authority``):
+    ``reachable`` says whether the authority answers; ``log`` records the
+    holds placed and released, and ``held_during`` what was held while a
+    write ran.
+    """
+
+    def __init__(self, node=None, *, callback_group=None, **_kwargs):
+        self.reachable = True
+        self.log = []
+        self.count = 0
+        self.active = {}
+        self.waited = []
+
+    def unreachable(self):
+        return None if self.reachable else "III's arming authority has not reported (it runs while III is booted)"
+
+    def wait_reachable(self, timeout_s):
+        self.waited.append(timeout_s)
+        return self.unreachable()
+
+    def acquire(self, operation, reason, timeout_s=60.0):
+        self.count += 1
+        owner = f"configuration_server/{operation}/{self.count}"
+        self.active[owner] = reason
+        self.log.append(("hold", owner, reason))
+        return owner
+
+    def release(self, owner):
+        self.active.pop(owner, None)
+        self.log.append(("release", owner))
+        return True
+
+    def wanted(self):
+        return dict(self.active)
+
+    def send_due(self):
+        pass
+
+
+@pytest.fixture(autouse=True)
+def fake_arming_authority(monkeypatch):
+    """A reachable arming authority for every configuration server a test builds."""
+    from iii_drone_configuration import arming_hold
+
+    monkeypatch.setattr(arming_hold, "ConfigurationArmingHolds", FakeArmingHolds)
+    return FakeArmingHolds
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _rclpy_context():
     rclpy.init()

@@ -90,7 +90,7 @@ from iii_drone_configuration.schema_utils import (
     seed_runtime_configuration,
     save_parameter_file,
 )
-from iii_drone_configuration import flight_record_feed
+from iii_drone_configuration import arming_hold, flight_record_feed
 from iii_drone_configuration.tuning import (
     NOT_RUNNING_MESSAGE,
     TransactionPlan,
@@ -174,6 +174,59 @@ def _write_service(callback):
     return wrapper
 
 
+def _held_write_service(operation: str, reason: str, *, ground_only):
+    """A write that holds arming at III's arming authority while it runs (arming audit D2).
+
+    ``ground_only`` (a bool, or a function of the server and the request): a
+    write made only disarmed and landed. With the authority unreachable it
+    waits up to ``REACHABLE_WAIT_S`` for it, then is refused and changes
+    nothing; a live write runs with a WARN instead (live tuning in PX4 Hold is
+    never blocked). See ``arming_hold``.
+    """
+
+    def decorate(callback):
+        written = _write_service(callback)
+
+        @functools.wraps(callback)
+        def wrapper(self, request, response):
+            holds = getattr(self, "arming_holds", None)
+            if holds is None:
+                return written(self, request, response)
+            try:
+                ground = bool(ground_only(self, request)) if callable(ground_only) else bool(ground_only)
+            except Exception:
+                ground = False
+            unreachable = holds.wait_reachable(arming_hold.REACHABLE_WAIT_S if ground else 0.0)
+            if unreachable is not None:
+                if ground:
+                    response.success = False
+                    response.message = (
+                        f"arming cannot be held for this write: {unreachable}; nothing was changed. "
+                        "Boot III ('iii system boot') and try again"
+                    )
+                    self.get_logger().warning(f"{operation} refused: {response.message}")
+                    return response
+                self.get_logger().warning(
+                    f"{operation} runs without an arming hold (a live write is never blocked): {unreachable}"
+                )
+            owner = holds.acquire(operation, reason)
+            try:
+                return written(self, request, response)
+            finally:
+                holds.release(owner)
+
+        return wrapper
+
+    return decorate
+
+
+def _batch_has_boot_only_values(server, request) -> bool:
+    """A batch Apply with a boot-only value is made disarmed and landed only."""
+    document = json.loads(request.request_json or "{}")
+    names = [str(edit.get("name")) for edit in document.get("edits") or [] if isinstance(edit, dict)]
+    return any(server._restart_semantics(name) != "none" for name in names if name in server.managed_keys)
+
+
 class ConfigurationServerInitializationError(RuntimeError):
     """The server could not load its profile's configuration at start."""
 
@@ -227,6 +280,10 @@ class ConfigurationServer(Node):
         # from overlapping.
         self.reconcile_cb_group = MutuallyExclusiveCallbackGroup()
         self.client_cb_group = ReentrantCallbackGroup()
+        # The arming hold client's replies, status and refresh: answered while
+        # a write occupies the public group.
+        self.arming_cb_group = ReentrantCallbackGroup()
+        self.arming_holds: Optional[arming_hold.ConfigurationArmingHolds] = None
         self._parameter_clients: dict[tuple[str, str], object] = {}
         self._parameter_clients_lock = threading.Lock()
         self._profile_name = runtime_profile_name_from_environment()
@@ -597,6 +654,10 @@ class ConfigurationServer(Node):
 
     def _create_interfaces(self) -> None:
         """Every service, the reconcile timer and, last, the readiness heartbeat."""
+        # Every write holds arming at III's arming authority (arming_hold).
+        self.arming_holds = arming_hold.ConfigurationArmingHolds(
+            self, callback_group=self.arming_cb_group
+        )
         self.declare_parameters_service = self.create_service(
             DeclareParameters,
             "declare_parameters",
@@ -1984,7 +2045,9 @@ class ConfigurationServer(Node):
                 compensation_succeeded=compensated,
             )
 
-    @_write_service
+    @_held_write_service(
+        "apply_configuration_transaction", "configuration write (batch apply) running", ground_only=_batch_has_boot_only_values
+    )
     def apply_configuration_transaction_callback(self, request, response):
         with self._state_lock:
             try:
@@ -2256,7 +2319,9 @@ class ConfigurationServer(Node):
         except FileNotFoundError:
             pass
 
-    @_write_service
+    @_held_write_service(
+        "sync_default_parameter_set", "configuration default sync running", ground_only=True
+    )
     def sync_default_parameter_set_callback(self, request, response):
         with self._state_lock:
             try:
@@ -2435,7 +2500,9 @@ class ConfigurationServer(Node):
         )
         return response
 
-    @_write_service
+    @_held_write_service(
+        "load_parameters", "configuration snapshot load running", ground_only=True
+    )
     def load_parameters_callback(self, request, response):
         with self._state_lock:
             try:
@@ -2553,7 +2620,9 @@ class ConfigurationServer(Node):
             )
             return response
 
-    @_write_service
+    @_held_write_service(
+        "set_parameter_from_gc", "configuration write (live parameter) running", ground_only=False
+    )
     def set_parameter_from_gc_callback(self, request, response):
         with self._state_lock:
             if self.parameter_handler is None or self.native_core is None:
@@ -2596,7 +2665,9 @@ class ConfigurationServer(Node):
                 )
             return response
 
-    @_write_service
+    @_held_write_service(
+        "set_boot_parameter", "configuration write (boot-only parameter) running", ground_only=True
+    )
     def set_boot_parameter_callback(self, request, response):
         with self._state_lock:
             if self.parameter_handler is None or self.native_core is None:
@@ -2640,7 +2711,9 @@ class ConfigurationServer(Node):
             response.persisted_parameter_file = self.current_parameter_file
             return response
 
-    @_write_service
+    @_held_write_service(
+        "activate_pending_boot_parameters", "activating pending boot parameters", ground_only=True
+    )
     def activate_pending_boot_parameters_callback(self, request, response):
         del request
         with self._state_lock:
