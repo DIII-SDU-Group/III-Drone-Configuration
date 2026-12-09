@@ -960,6 +960,7 @@ payload:
     status_timer_period_ms:
       type: int
       value: 10
+      constant: true
       min: 1
     status_message_first_byte:
       type: int
