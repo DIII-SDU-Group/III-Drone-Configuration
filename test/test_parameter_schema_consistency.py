@@ -153,30 +153,6 @@ FAMILY_INERT = {
 # TODO: current findings; remove an entry when its fix lands, so the list only
 # shrinks. Keys: "<check>::<subject>".
 KNOWN_FINDINGS: dict[str, str] = {
-    "extra-default::sim::/opti_track/pose_relay/body_alignment_pitch_deg":
-        "TODO(N19): the opti_track pose relay parameters leave the schema",
-    "extra-default::sim::/opti_track/pose_relay/body_alignment_roll_deg":
-        "TODO(N19): the opti_track pose relay parameters leave the schema",
-    "extra-default::sim::/opti_track/pose_relay/body_alignment_yaw_deg":
-        "TODO(N19): the opti_track pose relay parameters leave the schema",
-    "extra-default::sim::/opti_track/pose_relay/lab_ros_domain_id":
-        "TODO(N19): the opti_track pose relay parameters leave the schema",
-    "extra-default::sim::/opti_track/pose_relay/orientation_variance_rad2":
-        "TODO(N19): the opti_track pose relay parameters leave the schema",
-    "extra-default::sim::/opti_track/pose_relay/origin_latitude_deg":
-        "TODO(N19): the opti_track pose relay parameters leave the schema",
-    "extra-default::sim::/opti_track/pose_relay/origin_longitude_deg":
-        "TODO(N19): the opti_track pose relay parameters leave the schema",
-    "extra-default::sim::/opti_track/pose_relay/output_rate_hz":
-        "TODO(N19): the opti_track pose relay parameters leave the schema",
-    "extra-default::sim::/opti_track/pose_relay/position_variance_m2":
-        "TODO(N19): the opti_track pose relay parameters leave the schema",
-    "extra-default::sim::/opti_track/pose_relay/rigid_body_id":
-        "TODO(N19): the opti_track pose relay parameters leave the schema",
-    "extra-default::sim::/opti_track/pose_relay/send_origin":
-        "TODO(N19): the opti_track pose relay parameters leave the schema",
-    "extra-default::sim::/opti_track/pose_relay/stale_timeout_s":
-        "TODO(N19): the opti_track pose relay parameters leave the schema",
 }
 
 

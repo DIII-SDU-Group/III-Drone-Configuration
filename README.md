@@ -95,12 +95,15 @@ default bytes come from the same parameter profile.
 `opti_track` is the "flight basics" profile for the SDU OptiTrack lab, which has
 no cable: the control, mission, and runtime stack runs without the payload,
 perception, and corridor parts, and PX4 takes its pose from motion capture
-through the pose relay. The relay reads the boot-only
-`/opti_track/pose_relay/*` parameters, which are present in both parameter
-families. `/opti_track/pose_relay/rigid_body_id` is the aircraft's Motive ID:
-10 in the real family's tracked default (the schema default `-1` is unset);
-override it in the `opti_track` selector scope for another rigid body. While it
-is unset the relay stays up but never becomes ready.
+through the pose relay. The relay is a boot-level entity of the runtime and
+uses no managed parameters: its settings (the aircraft's Motive rigid-body ID
+among them) are host settings, `III_OPTI_TRACK_*` in the Pi's
+`/etc/iii/opti_track.env`, and its body alignment is in its own calibration
+file (see the workspace's `docs/opti-track-lab-readiness.md`). The
+`/opti_track/pose_relay/*` parameters it once read are gone from the schema
+and both tracked defaults; reconciliation moves a living set's values into a
+shadow, from which `iii opti-track import-calibration` imports the alignment
+once.
 
 At runtime every bootable developer profile is reconciled into
 `$CONFIG_BASE_DIR/iii_drone`. The Pi uses its normal writable
