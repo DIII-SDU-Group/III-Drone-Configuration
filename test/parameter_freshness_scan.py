@@ -901,7 +901,7 @@ class CppPackageAnalyzer:
                     continue
             name = self.resolve_name(src, expr)
             matches = self.matcher.match(name)
-            config_receiver = bool(re.search(r"config|params|mpc_", receiver, flags=re.I))
+            config_receiver = bool(re.search(r"config|params", receiver, flags=re.I))
             if not matches:
                 if name is not None and name.startswith("/") and "*" not in name and config_receiver:
                     # A name that is not in the schema is not a managed parameter.

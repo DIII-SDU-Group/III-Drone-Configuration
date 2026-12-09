@@ -101,8 +101,8 @@
     /control/maneuver_controller/cable_landing_reached_position_euclidean_distance_threshold: 0.1
     # The simulated mmWave line point can slide along the conductor between
     # frames.  The line PID controls the physically meaningful cross-line/yaw
-    # errors and locks the conductor, instead of making the position MPC chase
-    # that arbitrary point along the cable.
+    # errors and locks the conductor, instead of making a position trajectory
+    # chase that arbitrary point along the cable.
     /control/maneuver_controller/cable_landing_controller_type: line_pid
     /control/maneuver_controller/cable_landing_line_pid_ascent_velocity: 0.20
     /control/maneuver_controller/cable_landing_line_pid_max_along_velocity: 0.01
@@ -126,75 +126,15 @@
     /control/maneuver_controller/use_gripper_status_condition: true
     /control/maneuver_controller/cable_takeoff_max_target_cable_distance: 2.0
     /control/maneuver_controller/cable_takeoff_reached_pose_norm_threshold: 0.15
-    /control/maneuver_controller/generate_trajectories_asynchronously_with_delay: true
     /control/maneuver_controller/generate_trajectories_poll_period_ms: 5
     /control/maneuver_controller/generate_trajectories_timeout_ms: 1000
-    /control/maneuver_controller/fly_to_position_use_mpc: false
-    /control/maneuver_controller/fly_to_object_use_mpc: false
     /control/maneuver_controller/fly_to_object_target_low_pass_time_constant_s: 1.0
     # The synthetic radar intentionally loses the selected conductor near the
     # end of the final approach as it leaves the sensor field of view. Preserve
     # the last validated target long enough to finish the bounded interpolation.
     /control/maneuver_controller/fly_to_object_target_loss_grace_s: 5.0
-    /control/maneuver_controller/cable_landing_use_mpc: true
     /control/maneuver_controller/cable_landing_target_upwards_velocity: 0.5
     /control/dt: 0.2
-    /control/trajectory_generator/MPC_N: 10
-    /control/trajectory_generator/MPC_use_state_feedback: true
-    /control/trajectory_generator/position_MPC_vx_max: 1.5
-    /control/trajectory_generator/position_MPC_vy_max: 1.5
-    /control/trajectory_generator/position_MPC_vz_max: 3.0
-    /control/trajectory_generator/position_MPC_ax_max: 0.25
-    /control/trajectory_generator/position_MPC_ay_max: 0.25
-    /control/trajectory_generator/position_MPC_az_max: 0.25
-    /control/trajectory_generator/position_MPC_wx: 1.1
-    /control/trajectory_generator/position_MPC_wy: 1.1
-    /control/trajectory_generator/position_MPC_wz: 1.1
-    /control/trajectory_generator/position_MPC_wvx: 0.9
-    /control/trajectory_generator/position_MPC_wvy: 0.9
-    /control/trajectory_generator/position_MPC_wvz: 0.9
-    /control/trajectory_generator/position_MPC_wax: 0.1
-    /control/trajectory_generator/position_MPC_way: 0.1
-    /control/trajectory_generator/position_MPC_waz: 0.1
-    /control/trajectory_generator/position_MPC_wjx: 0.05
-    /control/trajectory_generator/position_MPC_wjy: 0.05
-    /control/trajectory_generator/position_MPC_wjz: 0.05
-    /control/trajectory_generator/cable_landing_MPC_vx_max: 0.2
-    /control/trajectory_generator/cable_landing_MPC_vy_max: 0.2
-    /control/trajectory_generator/cable_landing_MPC_vz_max: 0.2
-    /control/trajectory_generator/cable_landing_MPC_ax_max: 0.2
-    /control/trajectory_generator/cable_landing_MPC_ay_max: 0.2
-    /control/trajectory_generator/cable_landing_MPC_az_max: 0.2
-    /control/trajectory_generator/cable_landing_MPC_wx: 15.0
-    /control/trajectory_generator/cable_landing_MPC_wy: 15.0
-    /control/trajectory_generator/cable_landing_MPC_wz: 5.0
-    /control/trajectory_generator/cable_landing_MPC_wvx: 2.0
-    /control/trajectory_generator/cable_landing_MPC_wvy: 2.0
-    /control/trajectory_generator/cable_landing_MPC_wvz: 1.0
-    /control/trajectory_generator/cable_landing_MPC_wax: 0.01
-    /control/trajectory_generator/cable_landing_MPC_way: 0.01
-    /control/trajectory_generator/cable_landing_MPC_waz: 0.01
-    /control/trajectory_generator/cable_landing_MPC_wjx: 0.1
-    /control/trajectory_generator/cable_landing_MPC_wjy: 0.1
-    /control/trajectory_generator/cable_landing_MPC_wjz: 0.1
-    /control/trajectory_generator/cable_takeoff_MPC_vx_max: 2.0
-    /control/trajectory_generator/cable_takeoff_MPC_vy_max: 2.0
-    /control/trajectory_generator/cable_takeoff_MPC_vz_max: 2.0
-    /control/trajectory_generator/cable_takeoff_MPC_ax_max: 1.0
-    /control/trajectory_generator/cable_takeoff_MPC_ay_max: 1.0
-    /control/trajectory_generator/cable_takeoff_MPC_az_max: 1.0
-    /control/trajectory_generator/cable_takeoff_MPC_wx: 1.0
-    /control/trajectory_generator/cable_takeoff_MPC_wy: 1.0
-    /control/trajectory_generator/cable_takeoff_MPC_wz: 10.0
-    /control/trajectory_generator/cable_takeoff_MPC_wvx: 1.0
-    /control/trajectory_generator/cable_takeoff_MPC_wvy: 1.0
-    /control/trajectory_generator/cable_takeoff_MPC_wvz: 1.0
-    /control/trajectory_generator/cable_takeoff_MPC_wax: 0.01
-    /control/trajectory_generator/cable_takeoff_MPC_way: 0.01
-    /control/trajectory_generator/cable_takeoff_MPC_waz: 0.01
-    /control/trajectory_generator/cable_takeoff_MPC_wjx: 0.1
-    /control/trajectory_generator/cable_takeoff_MPC_wjy: 0.1
-    /control/trajectory_generator/cable_takeoff_MPC_wjz: 0.1
     /control/trajectory_generator/cable_aware_grid_resolution_m: 0.5
     /control/trajectory_generator/cable_aware_grid_margin_m: 3.0
     # Simulation and split-host HIL use an estimated cable map against a

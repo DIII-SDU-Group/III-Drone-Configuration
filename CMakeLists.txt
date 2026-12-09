@@ -24,9 +24,6 @@ set(III_DRONE_CONFIGURATION_INCLUDE_DIRS
   "${PROJECT_SOURCE_DIR}/include/"
 )
 
-include_directories(src/matlab_MPC_5Hz_hp10)
-link_directories(src/matlab_MPC_5Hz_hp10)
-
 # find dependencies
 find_package(ament_cmake REQUIRED)
 find_package(ament_cmake_python REQUIRED)

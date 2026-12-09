@@ -70,7 +70,6 @@ KNOWN_VIOLATIONS = {
     "src/III-Drone-Core/src/control/maneuver/maneuver_reference_client.cpp::reference_safety_guard_.emplace::/mission/reference_continuity_yaw_tolerance_rad",
     "src/III-Drone-Core/src/control/maneuver/maneuver_reference_client.cpp::reference_safety_guard_.emplace::/mission/reference_loss_timeout_ms",
     "src/III-Drone-Core/src/control/maneuver_controller_node/maneuver_controller_node.cpp::hover_by_object_maneuver_server_::/control/maneuver_controller/hover_by_object_max_euc_dist",
-    "src/III-Drone-Core/src/control/trajectory_generator.cpp::use_state_feedback::/control/trajectory_generator/MPC_use_state_feedback",
     "src/III-Drone-Mission/src/behavior/condition_nodes/battery_recharge_condition_node.cpp::configured_::/inspection_demo/battery_check_retry_count",
     "src/III-Drone-Mission/src/behavior/condition_nodes/battery_recharge_condition_node.cpp::configured_::/inspection_demo/battery_check_retry_interval_s",
     "src/III-Drone-Mission/src/behavior/condition_nodes/battery_recharge_condition_node.cpp::configured_::/inspection_demo/battery_topic_timeout_s",
