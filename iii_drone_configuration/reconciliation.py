@@ -805,6 +805,40 @@ def _reintroduction_candidates(
     return result
 
 
+def worktree_of(path: Path) -> Path | None:
+    """The git worktree (``<workspace>/.worktrees/<name>``) ``path`` lies in, or None."""
+    for parent in Path(path).absolute().parents:
+        if parent.parent.name == ".worktrees":
+            return parent
+    return None
+
+
+def refuse_main_workspace_roots_from_worktree(contract_root: Path, roots: dict[str, Path]) -> None:
+    """A worktree's install never reconciles the main workspace's configuration.
+
+    Every devcontainer shell sources the main workspace's setup, so
+    CONFIG_BASE_DIR and the operations root point at ``/home/iii/ws/.config``
+    and ``/home/iii/ws/.iii`` also in a worktree. A worktree install with
+    another parameter schema then reconciled the one shared living set to its
+    schema, and the main install's next startup needed a review (63 retired
+    parameters, 2026-12-09). A worktree uses its own roots: source
+    ``<worktree>/setup/paths.bash`` or set private ones.
+    """
+    worktree = worktree_of(contract_root)
+    if worktree is None:
+        return
+    main = Path(os.path.realpath(worktree.parent.parent))
+    own = Path(os.path.realpath(worktree))
+    for label, root in roots.items():
+        resolved = Path(os.path.realpath(root))
+        if resolved.is_relative_to(main) and not resolved.is_relative_to(own):
+            raise ReconciliationError(
+                f"the install of worktree {worktree} would reconcile the main workspace's {label} "
+                f"{root}: source {worktree}/setup/paths.bash (the worktree's own .config and .iii) "
+                "or point CONFIG_BASE_DIR and III_OPERATIONS_ROOT at private roots"
+            )
+
+
 def plan_reconciliation(
     *,
     old_immutable_root: Path,
@@ -826,6 +860,10 @@ def plan_reconciliation(
     old_root = _require_absolute(old_immutable_root, label="old immutable root")
     new_root = _require_absolute(new_immutable_root, label="new immutable root")
     _require_operation_id(operation_id)
+    refuse_main_workspace_roots_from_worktree(
+        new_root,
+        {"living sets (CONFIG_BASE_DIR)": writable, "operations (III_OPERATIONS_ROOT)": operations},
+    )
     for path, label in (
         (writable, "writable state root"),
         (operations, "operations root"),
