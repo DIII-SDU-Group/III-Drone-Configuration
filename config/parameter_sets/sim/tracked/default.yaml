@@ -9,6 +9,9 @@
     /perception/pl_dir_computer/kf_r: 0.999
     /perception/pl_dir_computer/kf_q: 0.001
     /perception/pl_dir_computer/odometry_callback_period_ms: 25
+    # Camera and fused line directions more than this off the corridor axis of
+    # the stored overview are rejected (12-08 15-30-16Z yaw runaway).
+    /perception/pl_dir_computer/corridor_axis_tolerance_rad: 0.35
     /perception/pl_mapper/kf_r: 0.999
     /perception/pl_mapper/kf_q: 0.001
     /perception/pl_mapper/alive_cnt_low_thresh: 0
@@ -140,6 +143,12 @@
     # end of the final approach as it leaves the sensor field of view. Preserve
     # the last validated target long enough to finish the bounded interpolation.
     /control/maneuver_controller/fly_to_object_target_loss_grace_s: 5.0
+    # Under the conductor the heading is frozen at the start of fly-to-object
+    # and hover-by-object; the perceived cable axis may correct it by at most
+    # 10 deg at 2 deg/s, and is not followed when more than 20 deg off.
+    /control/maneuver_controller/object_yaw_max_correction_rad: 0.17
+    /control/maneuver_controller/object_yaw_max_correction_rate_rad_s: 0.035
+    /control/maneuver_controller/object_yaw_consistency_tolerance_rad: 0.35
     /control/dt: 0.2
     /control/trajectory_generator/cable_aware_grid_resolution_m: 0.5
     /control/trajectory_generator/cable_aware_grid_margin_m: 3.0
@@ -231,6 +240,9 @@
     /behavior/horizontal_clearance_m: 2.0
     /behavior/under_cable_clearance_m: 2.0
     /behavior/inside_powerline_xy_distance_threshold_m: 3.0
+    # GetGripperAlignmentYaw takes no live cable axis further than this from
+    # the corridor axis.
+    /behavior/gripper_alignment_corridor_tolerance_rad: 0.35
     /tf/world_frame_id: world
     /tf/drone_frame_id: drone
     /tf/cable_gripper_frame_id: cable_gripper
