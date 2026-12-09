@@ -542,6 +542,88 @@ control:
       type: bool
       value: false
       constant: true
+    cable_latch_confirm_min_frames:
+      type: int
+      value: 4
+      min: 2
+      max: 20
+      constant: true
+      description: "Consecutive CLOSED gripper status frames (no OPEN in between, no stale gap) that confirm a cable latch; at least 2 whatever is set. 2026-12-08: the board reported CLOSED for 1 and 3 frames while the gripper touched the conductor without retaining it."
+    cable_latch_confirm_min_duration_s:
+      type: float
+      value: 2.5
+      min: 1.5
+      max: 20.0
+      constant: true
+      description: "Seconds between the first and the last of the consecutive CLOSED frames that confirm a cable latch; at least 1.5 whatever is set."
+    cable_latch_require_charging:
+      type: bool
+      value: true
+      constant: true
+      description: "A cable latch also needs the charger to show the conductor's power: a fresh CHARGING status with the last two charging power samples of the CLOSED run at or above cable_latch_min_charging_power_w and on a plateau, or a fresh FULLY_CHARGED status. Every genuine latch of 2026-12-08 started charging one frame after CLOSED; the false ones never did."
+    cable_latch_min_charging_power_w:
+      type: float
+      value: 5.0
+      min: 0.5
+      max: 200.0
+      constant: true
+      description: "Charging power (W, as published: the board's 3-frame average) the last two samples of a CLOSED run must reach for a cable latch with cable_latch_require_charging."
+    cable_latch_charging_plateau_tolerance:
+      type: float
+      value: 0.2
+      min: 0.02
+      max: 1.0
+      constant: true
+      description: "Largest relative change between the last two charging power samples of a CLOSED run that counts as a plateau (a rising power is not yet a latch)."
+    cable_landing_latch_push_timeout_s:
+      type: float
+      value: 6.0
+      min: 1.0
+      max: 20.0
+      constant: true
+      description: "Seconds the cable landing pushes up against the conductor after contact (cable_push_thrust_over_hover x the measured hover thrust, capped at cable_push_max_thrust) without a CLOSED frame before it aborts and holds position."
+    cable_hold_check_stages:
+      type: int
+      value: 4
+      min: 1
+      max: 10
+      constant: true
+      description: "Thrust reduction stages of the cable hold check, from hover thrust down to cable_hold_check_min_thrust_fraction x hover thrust, before the cable landing succeeds (and PX4 Land may follow)."
+    cable_hold_check_min_thrust_fraction:
+      type: float
+      value: 0.8
+      min: 0.5
+      max: 0.95
+      constant: true
+      description: "Fraction of the hover thrust (measured in free flight before the landing) the last cable hold check stage commands; the conductor must carry the rest."
+    cable_hold_check_stage_duration_s:
+      type: float
+      value: 0.5
+      min: 0.2
+      max: 3.0
+      constant: true
+      description: "Seconds of each cable hold check stage (and of the settle stage at hover thrust before them)."
+    cable_hold_check_final_hold_s:
+      type: float
+      value: 1.0
+      min: 0.5
+      max: 5.0
+      constant: true
+      description: "Seconds of the last cable hold check stage, at cable_hold_check_min_thrust_fraction x hover thrust."
+    cable_hold_check_max_sink_m:
+      type: float
+      value: 0.05
+      min: 0.01
+      max: 0.2
+      constant: true
+      description: "Largest sink (m) below the height at the end of the settle stage during the cable hold check; more fails the landing (hold position, no Land)."
+    cable_hold_check_max_sink_velocity_m_s:
+      type: float
+      value: 0.15
+      min: 0.05
+      max: 0.5
+      constant: true
+      description: "Largest sink velocity (m/s, for 0.1 s) during the cable hold check; more fails the landing (hold position, no Land)."
     cable_takeoff_max_target_cable_distance:
       type: float
       value: 2.0
