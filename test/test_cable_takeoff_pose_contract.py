@@ -31,11 +31,8 @@ def _cpp_function(source: str, signature: str) -> str:
     "submodules (a worktree without them checks out none)",
 )
 def test_cable_takeoff_pose_norm_threshold_is_profile_scoped_and_consistent():
-    schema = yaml.safe_load((CONFIG / "parameters" / "parameters.yaml").read_text())
     manifest = yaml.safe_load((CONFIG / "parameters" / "parameter_manifest.yaml").read_text())
-    declaration = schema["control"]["maneuver_controller"]["cable_takeoff_reached_pose_norm_threshold"]
-    manifest_entry = manifest["control"]["maneuver_controller"]["cable_takeoff_reached_pose_norm_threshold"]
-    assert declaration == manifest_entry
+    declaration = manifest["control"]["maneuver_controller"]["cable_takeoff_reached_pose_norm_threshold"]
     assert declaration == {"type": "float", "value": 0.10, "min": 0.05, "max": 0.25}
 
     profile_values = {}

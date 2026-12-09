@@ -102,12 +102,7 @@ HOSTED_NODES = {
 }
 
 # Code that declares managed parameters but that no profile launches.
-UNLAUNCHED_SOURCES = {
-    "src/III-Drone-Simulation/src/depth_cam_to_mmwave.cpp": (
-        "depth_cam_to_mmwave is built and installed but no launch file, wrapper "
-        "config or system-spec entity starts it"
-    ),
-}
+UNLAUNCHED_SOURCES: dict[str, str] = {}
 
 # Names built at run time that the scanner cannot resolve (fnmatch pattern of
 # "<path>::<name expression>"), each with the reason it is dynamic.
@@ -135,116 +130,53 @@ SCHEMA_ONLY = {
     )),
 }
 
-# TODO(parameter-schema-consistency): findings of the first scan (December 2026),
-# listed in the report of the change that added this test; the user decides each.
-# Remove an entry when its fix lands. Keys: "<check>::<subject>".
+# Parameters a family's tracked default holds although no node of its
+# profiles declares them: pattern -> (families, reason). Every tracked default
+# must hold the whole schema (reconciliation refuses a set whose inventory
+# differs from it), so a parameter only one family's nodes use is inert in the
+# other family's set. Each pattern must still match such a parameter.
+FAMILY_INERT = {
+    "/payload/charger_gripper/*": (("sim",), (
+        "the Core charger/gripper node runs only in real; SIM runs the simulated "
+        "charger/gripper (Simulation) with its own plain ROS parameters, HIL none"
+    )),
+    "/tf/sim/*": (("real",), (
+        "SIM/HIL payload extrinsics: read at launch by tf_sim.launch.py (sim) and "
+        "tf.launch.py (hil), never in real or opti_track"
+    )),
+    "/tf/drone_to_*": (("sim",), (
+        "the real airframe's extrinsics: read at launch by tf.launch.py in real and "
+        "opti_track only (hil reads /tf/sim/*)"
+    )),
+}
+
+# TODO: current findings; remove an entry when its fix lands, so the list only
+# shrinks. Keys: "<check>::<subject>".
 KNOWN_FINDINGS: dict[str, str] = {
-    "not-served::/mission/behavior_tree/behavior_tree::hil":
-        "TODO(F1): the behavior tree node (TreeProvider) is refused by the configuration server and ignores the parameter file; list it in the mission executor entity's parameter_nodes or declare on the executor node",
-    "not-served::/mission/behavior_tree/behavior_tree::opti_track":
-        "TODO(F1): the behavior tree node (TreeProvider) is refused by the configuration server and ignores the parameter file; list it in the mission executor entity's parameter_nodes or declare on the executor node",
-    "not-served::/mission/behavior_tree/behavior_tree::real":
-        "TODO(F1): the behavior tree node (TreeProvider) is refused by the configuration server and ignores the parameter file; list it in the mission executor entity's parameter_nodes or declare on the executor node",
-    "not-served::/mission/behavior_tree/behavior_tree::sim":
-        "TODO(F1): the behavior tree node (TreeProvider) is refused by the configuration server and ignores the parameter file; list it in the mission executor entity's parameter_nodes or declare on the executor node",
-    "never-read::/control/maneuver_controller/fail_on_unable_to_locate":
-        "TODO(F2): its only read is commented out (combined_drone_awareness_handler.cpp); retire it or restore the read",
-    "never-read::/control/maneuver_controller/ground_estimate_initial_delay_s":
-        "TODO(F3): declared and in a view, never read; retire it or use it",
-    "never-read::/control/maneuver_controller/landed_altitude_threshold_on_start":
-        "TODO(F3): declared and in a view, never read; retire it or use it",
-    "never-read::/control/maneuver_controller/reference_callback_provider_publish_period_ms":
-        "TODO(F4): its only read is commented out (maneuver_scheduler.cpp); retire it or restore the read",
-    "never-read::/payload/charger_gripper/gripper_command_complete_poll_interval_ms":
-        "TODO(F5): declared by the charger/gripper node, never read; retire it or use it",
-    "never-read::/payload/charger_gripper/gripper_command_complete_timeout_ms":
-        "TODO(F5): declared by the charger/gripper node, never read; retire it or use it",
-    "never-read::/perception/hough_transformer/n_lines_include":
-        "TODO(F6): declared by the Hough transformer, never read; retire it or use it",
-    "extra-default::sim::/payload/charger_gripper/battery_voltage_avg_filter_size":
-        "TODO(F7): no node of sim/hil declares the Core charger/gripper parameters (SIM runs the simulated node); keep them in the sim set as inert or drop them from it",
-    "extra-default::sim::/payload/charger_gripper/charger_gripper_rpi_gpio_pin":
-        "TODO(F7): no node of sim/hil declares the Core charger/gripper parameters (SIM runs the simulated node); keep them in the sim set as inert or drop them from it",
-    "extra-default::sim::/payload/charger_gripper/charger_gripper_serial_baudrate":
-        "TODO(F7): no node of sim/hil declares the Core charger/gripper parameters (SIM runs the simulated node); keep them in the sim set as inert or drop them from it",
-    "extra-default::sim::/payload/charger_gripper/charger_gripper_serial_port":
-        "TODO(F7): no node of sim/hil declares the Core charger/gripper parameters (SIM runs the simulated node); keep them in the sim set as inert or drop them from it",
-    "extra-default::sim::/payload/charger_gripper/charger_gripper_serial_timeout":
-        "TODO(F7): no node of sim/hil declares the Core charger/gripper parameters (SIM runs the simulated node); keep them in the sim set as inert or drop them from it",
-    "extra-default::sim::/payload/charger_gripper/charging_power_avg_filter_size":
-        "TODO(F7): no node of sim/hil declares the Core charger/gripper parameters (SIM runs the simulated node); keep them in the sim set as inert or drop them from it",
-    "extra-default::sim::/payload/charger_gripper/gripper_close_command":
-        "TODO(F7): no node of sim/hil declares the Core charger/gripper parameters (SIM runs the simulated node); keep them in the sim set as inert or drop them from it",
-    "extra-default::sim::/payload/charger_gripper/gripper_command_complete_poll_interval_ms":
-        "TODO(F7): no node of sim/hil declares the Core charger/gripper parameters (SIM runs the simulated node); keep them in the sim set as inert or drop them from it",
-    "extra-default::sim::/payload/charger_gripper/gripper_command_complete_timeout_ms":
-        "TODO(F7): no node of sim/hil declares the Core charger/gripper parameters (SIM runs the simulated node); keep them in the sim set as inert or drop them from it",
-    "extra-default::sim::/payload/charger_gripper/gripper_command_interface":
-        "TODO(F7): no node of sim/hil declares the Core charger/gripper parameters (SIM runs the simulated node); keep them in the sim set as inert or drop them from it",
-    "extra-default::sim::/payload/charger_gripper/gripper_command_only":
-        "TODO(F7): no node of sim/hil declares the Core charger/gripper parameters (SIM runs the simulated node); keep them in the sim set as inert or drop them from it",
-    "extra-default::sim::/payload/charger_gripper/gripper_command_serial_period_ms":
-        "TODO(F7): no node of sim/hil declares the Core charger/gripper parameters (SIM runs the simulated node); keep them in the sim set as inert or drop them from it",
-    "extra-default::sim::/payload/charger_gripper/gripper_open_command":
-        "TODO(F7): no node of sim/hil declares the Core charger/gripper parameters (SIM runs the simulated node); keep them in the sim set as inert or drop them from it",
-    "extra-default::sim::/payload/charger_gripper/status_message_battery_voltage_length":
-        "TODO(F7): no node of sim/hil declares the Core charger/gripper parameters (SIM runs the simulated node); keep them in the sim set as inert or drop them from it",
-    "extra-default::sim::/payload/charger_gripper/status_message_battery_voltage_start_index":
-        "TODO(F7): no node of sim/hil declares the Core charger/gripper parameters (SIM runs the simulated node); keep them in the sim set as inert or drop them from it",
-    "extra-default::sim::/payload/charger_gripper/status_message_charger_operating_mode_index":
-        "TODO(F7): no node of sim/hil declares the Core charger/gripper parameters (SIM runs the simulated node); keep them in the sim set as inert or drop them from it",
-    "extra-default::sim::/payload/charger_gripper/status_message_charger_status_index":
-        "TODO(F7): no node of sim/hil declares the Core charger/gripper parameters (SIM runs the simulated node); keep them in the sim set as inert or drop them from it",
-    "extra-default::sim::/payload/charger_gripper/status_message_charging_power_length":
-        "TODO(F7): no node of sim/hil declares the Core charger/gripper parameters (SIM runs the simulated node); keep them in the sim set as inert or drop them from it",
-    "extra-default::sim::/payload/charger_gripper/status_message_charging_power_start_index":
-        "TODO(F7): no node of sim/hil declares the Core charger/gripper parameters (SIM runs the simulated node); keep them in the sim set as inert or drop them from it",
-    "extra-default::sim::/payload/charger_gripper/status_message_first_byte":
-        "TODO(F7): no node of sim/hil declares the Core charger/gripper parameters (SIM runs the simulated node); keep them in the sim set as inert or drop them from it",
-    "extra-default::sim::/payload/charger_gripper/status_message_gripper_status_index":
-        "TODO(F7): no node of sim/hil declares the Core charger/gripper parameters (SIM runs the simulated node); keep them in the sim set as inert or drop them from it",
-    "extra-default::sim::/payload/charger_gripper/status_message_last_byte":
-        "TODO(F7): no node of sim/hil declares the Core charger/gripper parameters (SIM runs the simulated node); keep them in the sim set as inert or drop them from it",
-    "extra-default::sim::/payload/charger_gripper/status_message_length":
-        "TODO(F7): no node of sim/hil declares the Core charger/gripper parameters (SIM runs the simulated node); keep them in the sim set as inert or drop them from it",
-    "extra-default::sim::/payload/charger_gripper/status_timer_period_ms":
-        "TODO(F7): no node of sim/hil declares the Core charger/gripper parameters (SIM runs the simulated node); keep them in the sim set as inert or drop them from it",
     "extra-default::sim::/opti_track/pose_relay/body_alignment_pitch_deg":
-        "TODO(F8): pose relay parameters in the sim set; N19 removes them from the schema",
+        "TODO(N19): the opti_track pose relay parameters leave the schema",
     "extra-default::sim::/opti_track/pose_relay/body_alignment_roll_deg":
-        "TODO(F8): pose relay parameters in the sim set; N19 removes them from the schema",
+        "TODO(N19): the opti_track pose relay parameters leave the schema",
     "extra-default::sim::/opti_track/pose_relay/body_alignment_yaw_deg":
-        "TODO(F8): pose relay parameters in the sim set; N19 removes them from the schema",
+        "TODO(N19): the opti_track pose relay parameters leave the schema",
     "extra-default::sim::/opti_track/pose_relay/lab_ros_domain_id":
-        "TODO(F8): pose relay parameters in the sim set; N19 removes them from the schema",
+        "TODO(N19): the opti_track pose relay parameters leave the schema",
     "extra-default::sim::/opti_track/pose_relay/orientation_variance_rad2":
-        "TODO(F8): pose relay parameters in the sim set; N19 removes them from the schema",
+        "TODO(N19): the opti_track pose relay parameters leave the schema",
     "extra-default::sim::/opti_track/pose_relay/origin_latitude_deg":
-        "TODO(F8): pose relay parameters in the sim set; N19 removes them from the schema",
+        "TODO(N19): the opti_track pose relay parameters leave the schema",
     "extra-default::sim::/opti_track/pose_relay/origin_longitude_deg":
-        "TODO(F8): pose relay parameters in the sim set; N19 removes them from the schema",
+        "TODO(N19): the opti_track pose relay parameters leave the schema",
     "extra-default::sim::/opti_track/pose_relay/output_rate_hz":
-        "TODO(F8): pose relay parameters in the sim set; N19 removes them from the schema",
+        "TODO(N19): the opti_track pose relay parameters leave the schema",
     "extra-default::sim::/opti_track/pose_relay/position_variance_m2":
-        "TODO(F8): pose relay parameters in the sim set; N19 removes them from the schema",
+        "TODO(N19): the opti_track pose relay parameters leave the schema",
     "extra-default::sim::/opti_track/pose_relay/rigid_body_id":
-        "TODO(F8): pose relay parameters in the sim set; N19 removes them from the schema",
+        "TODO(N19): the opti_track pose relay parameters leave the schema",
     "extra-default::sim::/opti_track/pose_relay/send_origin":
-        "TODO(F8): pose relay parameters in the sim set; N19 removes them from the schema",
+        "TODO(N19): the opti_track pose relay parameters leave the schema",
     "extra-default::sim::/opti_track/pose_relay/stale_timeout_s":
-        "TODO(F8): pose relay parameters in the sim set; N19 removes them from the schema",
-    "extra-default::real::/tf/sim/depth_cam_frame_id":
-        "TODO(F9): SIM/HIL extrinsics in the real set, read by no real/opti_track launch; keep as inert or drop",
-    "extra-default::real::/tf/sim/drone_to_cable_gripper":
-        "TODO(F9): SIM/HIL extrinsics in the real set, read by no real/opti_track launch; keep as inert or drop",
-    "extra-default::real::/tf/sim/drone_to_depth_cam":
-        "TODO(F9): SIM/HIL extrinsics in the real set, read by no real/opti_track launch; keep as inert or drop",
-    "extra-default::real::/tf/sim/drone_to_mmwave":
-        "TODO(F9): SIM/HIL extrinsics in the real set, read by no real/opti_track launch; keep as inert or drop",
-    "extra-default::sim::/tf/drone_to_cable_gripper":
-        "TODO(F9): real extrinsics in the sim set, read by no sim/hil launch; keep as inert or drop",
-    "extra-default::sim::/tf/drone_to_mmwave":
-        "TODO(F9): real extrinsics in the sim set, read by no sim/hil launch; keep as inert or drop",
+        "TODO(N19): the opti_track pose relay parameters leave the schema",
 }
 
 
@@ -440,6 +372,7 @@ def analyze(inventory: scan.Inventory, schema: dict, spec_module, families: dict
             add(f"orphan::{name}", f"{name} is in the schema, but no managed node declares it")
 
     # d: tracked defaults per profile / family.
+    inert_used: set[tuple[str, str]] = set()
     profiles_by_family: dict[str, list[str]] = defaultdict(list)
     for profile_name in PROFILES:
         family = families[profile_name]
@@ -466,11 +399,24 @@ def analyze(inventory: scan.Inventory, schema: dict, spec_module, families: dict
         for name in sorted(set(defaults[family]) - declared):
             if _schema_only(name, profile_names):
                 continue
+            if any(fnmatch.fnmatchcase(name, pattern) and family in families
+                   for pattern, (families, _) in FAMILY_INERT.items()):
+                inert_used.add((family, name))
+                continue
             add(
                 f"extra-default::{family}::{name}",
                 f"the {family} tracked default holds {name}, but no node of "
                 f"{'/'.join(sorted(profile_names))} declares it",
             )
+
+    for pattern, (families, _) in FAMILY_INERT.items():
+        for family in families:
+            if not any(f == family and fnmatch.fnmatchcase(n, pattern) for f, n in inert_used):
+                add(
+                    f"stale-allowance::FAMILY_INERT::{family}::{pattern}",
+                    f"FAMILY_INERT allows {pattern} in the {family} default, but no such inert "
+                    "parameter is left: remove the entry",
+                )
 
     # e: no node receives a runtime change of a schema-only parameter.
     for name in sorted(schema):
@@ -530,7 +476,7 @@ CHECKS = {
     "b_read_parameters_are_in_the_schema_and_declared": ("unknown-read", "read-undeclared"),
     "c_schema_parameters_are_declared": ("orphan",),
     "d_tracked_defaults_hold_exactly_the_declared_parameters": (
-        "missing-default", "extra-default", "default-type",
+        "missing-default", "extra-default", "default-type", "stale-allowance",
     ),
     "e_constness_matches_the_code": ("constant-marker", "schema-only-runtime-editable"),
     "f_declared_parameters_are_read": ("never-read",),

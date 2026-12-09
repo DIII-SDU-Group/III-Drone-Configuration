@@ -13,9 +13,6 @@ perception:
     canny_kernel_size:
       type: int
       value: 3
-    n_lines_include:
-      type: int
-      value: 8
     image_transport:
       type: string
       value: raw
@@ -158,31 +155,16 @@ control:
       min: 10
       max: 1000
       constant: true
-    ground_estimate_initial_delay_s:
-      type: float
-      value: 2.0
-      min: 0.1
-      max: 10.0
-      constant: true
     landed_altitude_threshold:
       type: float
       value: 0.1
       min: 0.1
       max: 1.0
-    landed_altitude_threshold_on_start:
-      type: float
-      value: 1.0
-      min: 0.1
-      max: 2.0
     on_cable_max_euc_distance:
       type: float
       value: 0.1
       min: /control/maneuver_controller/cable_landing_reached_position_euclidean_distance_threshold
       max: 0.5
-    fail_on_unable_to_locate:
-      type: bool
-      value: false
-      constant: true
     combined_drone_awareness_pub_period_ms:
       type: int
       value: 500
@@ -226,12 +208,6 @@ control:
       max: 5000
       constant: false
       description: Producer acknowledgement deadline and DDS reference lifespan.
-    reference_callback_provider_publish_period_ms:
-      type: int
-      value: 100
-      min: 10
-      max: 2000
-      constant: true
     maneuver_completion_token_acquisition_timeout_s:
       type: float
       value: 0.1
@@ -681,14 +657,6 @@ payload:
       type: int
       value: 1
       constant: true
-    gripper_command_complete_poll_interval_ms:
-      type: int
-      value: 100
-      min: 1
-    gripper_command_complete_timeout_ms:
-      type: int
-      value: 1000
-      min: 1
     charger_gripper_serial_port:
       type: string
       value: /dev/iii/charger-gripper

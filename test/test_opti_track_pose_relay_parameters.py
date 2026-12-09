@@ -45,8 +45,6 @@ def _tracked_default(profile: str) -> dict:
 
 def test_pose_relay_parameters_are_boot_only_schema_entries():
     manifest = _schema("parameter_manifest.yaml")["opti_track"]["pose_relay"]
-    # The compatibility copy of the schema carries the same declarations.
-    assert _schema("parameters.yaml")["opti_track"]["pose_relay"] == manifest
 
     assert set(manifest) == set(EXPECTED)
     for name, expected in EXPECTED.items():

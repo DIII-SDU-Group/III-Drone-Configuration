@@ -35,7 +35,6 @@ the Pi under `/home/iii/.config/iii_drone`.
 
 ### Installed Contract And Writable Reconciliation
 
-- `config/parameters/parameters.yaml`
 - `config/parameters/parameter_manifest.yaml`
 - `config/configuration_contract/`
 - `iii_drone_configuration/installed_contracts.py`
@@ -149,7 +148,6 @@ Active parameter-set resolution order:
 
 ## Current Caveats
 
-- `config/parameters/parameters.yaml` still exists as a compatibility artifact and should not be treated as the schema source of truth.
 - The service layer still uses `default_parameter_file` naming in a few message fields for compatibility, even though the runtime model is now selector-driven parameter sets.
 - The package has both C++ and Python validation implementations; they are conceptually aligned, but maintenance should keep them in sync.
 - `opti_track` shares the immutable `real` default and reconciles an independent

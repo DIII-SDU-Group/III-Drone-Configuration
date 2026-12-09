@@ -4,7 +4,6 @@ perception:
       canny_low_threshold: 50
       canny_ratio: 4
       canny_kernel_size: 3
-      n_lines_include: 8
 
   pl_dir_computer:
     ros__parameters:
@@ -95,8 +94,6 @@ payload:
       gripper_command_interface: "gpio"
       gripper_open_command: 0x00
       gripper_close_command: 0x01
-      gripper_command_complete_poll_interval_ms: 100
-      gripper_command_complete_timeout_ms: 1000
       charger_gripper_serial_port: "/dev/ttyUSB0"
       charger_gripper_serial_baudrate: 115200
       charger_gripper_serial_timeout: 0.1
