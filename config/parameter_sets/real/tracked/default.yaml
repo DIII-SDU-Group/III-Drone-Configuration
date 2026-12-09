@@ -21,7 +21,12 @@
     /perception/pl_mapper/min_point_dist: 0.1
     /perception/pl_mapper/max_point_dist: 20.0
     /perception/pl_mapper/view_cone_slope: 0.7
-    /perception/pl_mapper/strict_min_point_dist: 0.75
+    # A line closer than this to the radar never ages out. The field's 0.75
+    # (2026-12-08, beside min_point_dist 0.5) kept phantom lines next to the
+    # drone alive: in the 14-36-17Z replay 26 % ghost lines and a line within
+    # 1 m of the drone in 19 % of the airborne messages, against 0.1 % and 0 %
+    # at 0.5.
+    /perception/pl_mapper/strict_min_point_dist: 0.5
     /perception/pl_mapper/strict_max_point_dist: 18.0
     /perception/pl_mapper/strict_view_cone_slope: 0.75
     # 3.0 decided 2026-12-08; the Pi ran 3.1 because the GUI editor rejected
