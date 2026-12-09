@@ -62,7 +62,6 @@ control:
       target_cable_safety_margin_max_euc_acceleration: 2.
       target_cable_safety_margin_max_yaw_distance: 0.314159265
       target_cable_safety_margin_max_yaw_velocity: 1.570796327
-      target_cable_set_point_truncate_distance_threshold: 0.25
       landed_on_powerline_non_offboard_max_euc_distance: 0.1
       always_hover_in_offboard: false
       on_cable_control_mode: "position" # "thrust" or "position"
@@ -88,7 +87,6 @@ control:
       cartesian_PID_Kd: 0.2
       cartesian_PID_integral_reset_error_threshold: 0.05
       direct_target_setpoint_dist_threshold: 0.05
-      cable_landing_target_upwards_velocity: 0.5
 
 payload:
   charger_gripper:

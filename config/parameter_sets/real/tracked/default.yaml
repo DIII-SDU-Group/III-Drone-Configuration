@@ -94,12 +94,10 @@
     /control/maneuver_controller/cable_landing_gripper_v_gate_center_y: 0.0
     /control/maneuver_controller/cable_landing_gripper_v_gate_violation_grace_s: 0.3
     /control/maneuver_controller/cable_landing_gripper_capture_z: 0.03
-    /control/maneuver_controller/cable_landing_reference_truncate_radius: 0.25
     /control/maneuver_controller/cable_landing_reached_position_euclidean_distance_threshold: 0.1
     # The mmWave line point can slide along the conductor between frames. The
     # line PID controls the cross-line and yaw errors and locks the conductor;
     # along-cable control is off.
-    /control/maneuver_controller/cable_landing_controller_type: line_pid
     # Doubled 2026-12-08 (P3, 15:31Z) against the gripper not latching.
     /control/maneuver_controller/cable_landing_line_pid_ascent_velocity: 0.4
     /control/maneuver_controller/cable_landing_line_pid_max_along_velocity: 0.01
@@ -128,7 +126,6 @@
     /control/maneuver_controller/fly_to_object_target_low_pass_time_constant_s: 1.0
     # Real mmWave detections may also drop individual frames near the conductor.
     /control/maneuver_controller/fly_to_object_target_loss_grace_s: 5.0
-    /control/maneuver_controller/cable_landing_target_upwards_velocity: 0.9
     /control/dt: 0.2
     /control/trajectory_generator/cable_aware_grid_resolution_m: 0.5
     /control/trajectory_generator/cable_aware_grid_margin_m: 3.0

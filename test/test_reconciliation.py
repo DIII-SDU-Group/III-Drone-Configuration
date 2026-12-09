@@ -888,3 +888,101 @@ def test_developer_startup_retires_a_node_removed_from_the_package(tmp_path: Pat
         for path in state.rglob("*")
         if path.is_file()
     } == before
+
+
+# Cable landing always runs the line PID (2026-12-09): the controller choice
+# and the parameters only the other controllers read left the package.
+_RETIRED_CABLE_LANDING = {
+    "cable_landing_controller_type": {"type": "string", "value": "line_pid"},
+    "cable_landing_reference_truncate_radius": {
+        "type": "float", "value": 0.25, "min": 0.01, "max": 1.0,
+    },
+    "cable_landing_target_upwards_velocity": {
+        "type": "float", "value": 0.5, "min": 0.0, "max": 5.0,
+    },
+}
+
+
+def _contract_with_cable_landing_choice(tmp_path: Path, name: str) -> Path:
+    """The installed contract plus the retired cable-landing controller choice."""
+
+    root = _contract(tmp_path, name)
+    schema_path = root / "schema/parameter_manifest.yaml"
+    schema = yaml.safe_load(schema_path.read_text(encoding="utf-8"))
+    schema["control"]["maneuver_controller"].update(
+        {key: dict(entry) for key, entry in _RETIRED_CABLE_LANDING.items()}
+    )
+    schema_path.write_text(yaml.safe_dump(schema, sort_keys=False), encoding="utf-8")
+    for profile in ("real", "sim"):
+        default_path = root / f"tracked_defaults/{profile}/default.yaml"
+        value = yaml.safe_load(default_path.read_text(encoding="utf-8"))
+        parameters = value["/**"]["ros__parameters"]
+        for key, entry in _RETIRED_CABLE_LANDING.items():
+            parameters[f"/control/maneuver_controller/{key}"] = entry["value"]
+        default_path.write_text(
+            yaml.safe_dump(value, sort_keys=False), encoding="utf-8"
+        )
+    _rewrite_manifest(root)
+    return root
+
+
+def test_installed_package_offers_no_cable_landing_controller_choice():
+    root = resolve_installed_contract_root()
+    schema = yaml.safe_load(
+        (root / "schema/parameter_manifest.yaml").read_text(encoding="utf-8")
+    )
+    maneuver_controller = schema["control"]["maneuver_controller"]
+    for key in _RETIRED_CABLE_LANDING:
+        assert key not in maneuver_controller
+    for profile in ("real", "sim"):
+        parameters = yaml.safe_load(
+            (root / f"tracked_defaults/{profile}/default.yaml").read_text(encoding="utf-8")
+        )["/**"]["ros__parameters"]
+        for key in _RETIRED_CABLE_LANDING:
+            assert f"/control/maneuver_controller/{key}" not in parameters
+
+
+@pytest.mark.parametrize("runtime_profile", ["opti_track", "sim", "hil"])
+def test_startup_retires_the_cable_landing_controller_choice(
+    tmp_path: Path, runtime_profile: str
+):
+    # A living set from before the change, even one that selected another
+    # controller, starts cleanly: the choice is retired into a shadow record and
+    # every other living value is kept.
+    old = _contract_with_cable_landing_choice(tmp_path, "old")
+    new = _contract(tmp_path, "new")
+    state = tmp_path / "state"
+    operations = tmp_path / "operations"
+
+    def startup(contract: Path):
+        return reconcile_simulation_startup(
+            immutable_root=contract,
+            writable_state_root=state,
+            operations_root=operations,
+            runtime_profile=runtime_profile,
+            target_id=runtime_profile,
+            release_id=_manifest(contract),
+        )
+
+    assert startup(old).status == "complete"
+    (living,) = state.glob("parameter_sets/*/tracked/default.yaml")
+    _set_value(
+        living, "/control/maneuver_controller/cable_landing_controller_type",
+        "trajectory_generator",
+    )
+    _set_value(living, "/control/dt", 0.3)
+
+    assert startup(new).status == "complete"
+
+    parameters = yaml.safe_load(living.read_text())["/**"]["ros__parameters"]
+    for key in _RETIRED_CABLE_LANDING:
+        assert f"/control/maneuver_controller/{key}" not in parameters
+    assert parameters["/control/dt"] == 0.3
+    assert parameters["/control/maneuver_controller/cable_landing_line_pid_ascent_velocity"]
+    (shadow,) = [
+        json.loads(path.read_text()) for path in state.glob("shadows/**/*.json")
+    ]
+    assert shadow["retired_by_manifest_id"] == _manifest(new)
+    assert shadow["entries"][
+        "/control/maneuver_controller/cable_landing_controller_type"
+    ]["value"] == "trajectory_generator"
