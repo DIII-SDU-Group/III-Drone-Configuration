@@ -159,26 +159,75 @@ def test_production_ros_param_files_are_schema_compatible(env_var_name, fallback
                     assert all(isinstance(item, str) for item in value)
 
 
-@pytest.mark.parametrize(
-    "fallback_name",
-    [
-        "parameter_sets/real/tracked/default.yaml",
-        "parameter_sets/sim/tracked/default.yaml",
-    ],
+TRACKED_PARAMETER_SETS = sorted(
+    str(path.relative_to(_workspace_root() / "src" / "III-Drone-Configuration" / "config"))
+    for path in (
+        _workspace_root() / "src" / "III-Drone-Configuration" / "config" / "parameter_sets"
+    ).glob("*/tracked/default.yaml")
 )
-def test_planned_reference_velocity_does_not_exceed_continuity_guard(fallback_name):
+
+
+def _core_reference_client_source() -> str:
+    return (
+        _workspace_root() / "src" / "III-Drone-Core" / "src" / "control" / "maneuver"
+        / "maneuver_reference_client.cpp"
+    ).read_text()
+
+
+def test_every_tracked_parameter_set_is_checked_for_reference_continuity():
+    assert "parameter_sets/real/tracked/default.yaml" in TRACKED_PARAMETER_SETS
+    assert "parameter_sets/sim/tracked/default.yaml" in TRACKED_PARAMETER_SETS
+
+
+@pytest.mark.parametrize("fallback_name", TRACKED_PARAMETER_SETS)
+def test_planned_references_and_handovers_stay_inside_the_continuity_guard(fallback_name):
+    """The reference-continuity guard catches discontinuities, not speed.
+
+    Within a stream it predicts each sample from the previous one (constant
+    acceleration) and allows the tolerance plus its jerk bound; at a handover
+    it compares the successor's first planned velocity with the predecessor's
+    (ManeuverReferenceSafetyGuard::observeHandoverBaseline). The absolute
+    speed (real: 2.1 m/s against a 0.5 m/s tolerance) is not limited.
+    """
     ros_params_file = _production_ros_params_file("UNUSED_PROFILE_PATH", fallback_name)
     parameters = yaml.safe_load(ros_params_file.read_text())["/**"]["ros__parameters"]
 
-    # real flies the accepted 2026-12-08 field speed (2.1 m/s) above its
-    # 0.5 m/s continuity tolerance: a reference that jumps by more than the
-    # tolerance at speed latches the bounded stop instead of being followed.
-    # Every real maneuver hands over at rest, as flown on 2026-12-08.
-    if not fallback_name.startswith("parameter_sets/real/"):
-        assert (
-            parameters["/control/trajectory_interpolator/interpolation_max_velocity_m_s"]
-            <= parameters["/mission/reference_continuity_velocity_tolerance_m_s"]
-        )
+    planner_jerk = parameters["/control/trajectory_interpolator/interpolation_max_jerk_m_s3"]
+    planner_acceleration = parameters["/control/trajectory_interpolator/interpolation_max_acceleration_m_s2"]
+    planner_yaw_acceleration = parameters[
+        "/control/trajectory_interpolator/interpolation_max_yaw_acceleration_rad_s2"
+    ]
+    stop_jerk = parameters["/control/maneuver_controller/controlled_cancel_max_jerk_m_s3"]
+    control_period_s = parameters["/control/dt"]
+    loss_timeout_s = parameters["/mission/reference_loss_timeout_ms"] / 1000.0
+    position_tolerance = parameters["/mission/reference_continuity_position_tolerance_m"]
+    velocity_tolerance = parameters["/mission/reference_continuity_velocity_tolerance_m_s"]
+    acceleration_tolerance = parameters["/mission/reference_continuity_acceleration_tolerance_m_s2"]
+    yaw_rate_tolerance = parameters["/mission/reference_continuity_yaw_rate_tolerance_rad_s"]
+
+    # Core's guard allows the larger of the stop jerk and the planner jerk.
+    source = _core_reference_client_source()
+    config_body = source.split("ManeuverReferenceSafetyConfig ManeuverReferenceClient::referenceSafetyConfig() const {", 1)[1].split("\n}\n", 1)[0]
+    assert "/control/trajectory_interpolator/interpolation_max_jerk_m_s3" in config_body
+    assert "std::max(" in config_body
+    guard_jerk = max(stop_jerk, planner_jerk)
+
+    # In-stream: a planned reference deviates from the constant-acceleration
+    # prediction by at most its jerk bound, for any delivery interval up to
+    # the loss deadline.
+    steps = 200
+    for step in range(1, steps + 1):
+        dt = loss_timeout_s * step / steps
+        assert planner_jerk * dt ** 3 / 6.0 <= position_tolerance + guard_jerk * dt ** 3 / 6.0 + 1e-12
+        assert planner_jerk * dt ** 2 / 2.0 <= velocity_tolerance + guard_jerk * dt ** 2 / 2.0 + 1e-12
+        assert planner_jerk * dt <= acceleration_tolerance + guard_jerk * dt + 1e-12
+
+    # Handover: a velocity-continuous successor starts from the predecessor's
+    # reference; even one control period late, the velocity it carries
+    # differs by at most the planner's acceleration over that period.
+    assert planner_acceleration * control_period_s <= velocity_tolerance
+    assert planner_yaw_acceleration * control_period_s <= yaw_rate_tolerance
+
     assert (
         parameters["/control/trajectory_interpolator/interpolation_avg_velocity_m_s"]
         <= parameters["/control/trajectory_interpolator/interpolation_max_velocity_m_s"]

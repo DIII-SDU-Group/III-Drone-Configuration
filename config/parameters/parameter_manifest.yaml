@@ -611,6 +611,18 @@ control:
       value: 1.0
       min: 0.05
       max: 5.0
+    interpolation_max_up_velocity_m_s:
+      type: float
+      value: 1.0
+      min: 0.05
+      max: 5.0
+      description: Largest climb speed of a planned reference (FlyToPosition, FollowWaypointPath, CableAware). Keep it below the profile's PX4 MPC_Z_VEL_MAX_UP; Core caps it further to 90 % of the runtime profile's PX4 baseline.
+    interpolation_max_down_velocity_m_s:
+      type: float
+      value: 0.8
+      min: 0.05
+      max: 5.0
+      description: Largest descent speed of a planned reference. Keep it below the profile's PX4 MPC_Z_VEL_MAX_DN; Core caps it further to 90 % of the runtime profile's PX4 baseline.
     interpolation_max_acceleration_m_s2:
       type: float
       value: 0.5

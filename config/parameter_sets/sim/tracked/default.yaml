@@ -146,6 +146,8 @@
     /control/trajectory_interpolator/interpolation_avg_velocity_m_s: 0.45
     /control/trajectory_interpolator/interpolation_avg_yaw_rate_rad_s: 0.5
     /control/trajectory_interpolator/interpolation_max_velocity_m_s: 0.45
+    /control/trajectory_interpolator/interpolation_max_up_velocity_m_s: 1.0
+    /control/trajectory_interpolator/interpolation_max_down_velocity_m_s: 0.8
     /control/trajectory_interpolator/interpolation_max_acceleration_m_s2: 0.5
     /control/trajectory_interpolator/interpolation_max_jerk_m_s3: 1.0
     /control/trajectory_interpolator/interpolation_max_yaw_rate_rad_s: 0.75
