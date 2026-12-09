@@ -111,12 +111,7 @@ UNLAUNCHED_SOURCES = {
 
 # Names built at run time that the scanner cannot resolve (fnmatch pattern of
 # "<path>::<name expression>"), each with the reason it is dynamic.
-DYNAMIC_NAMES = {
-    "src/III-Drone-Core/src/control/trajectory_generator.cpp::ResolveMpcParameterName(mpc_parameters, *": (
-        "legacy MPC: the weight/limit name prefix (position_MPC, cable_landing_MPC, "
-        "cable_takeoff_MPC) is the Configuration view's name, chosen per trajectory"
-    ),
-}
+DYNAMIC_NAMES: dict[str, str] = {}
 
 # Schema parameters that no managed node declares on purpose (c, d): pattern ->
 # (the profiles that read them, reason). They must be constant: true, since no
