@@ -23,6 +23,8 @@ import rclpy
 from rclpy.lifecycle import Node, State, TransitionCallbackReturn
 from rclpy.service import Service
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup, ReentrantCallbackGroup
+from rclpy.parameter import Parameter
+from rclpy.qos import DurabilityPolicy, QoSProfile
 
 from std_msgs.msg import String
 
@@ -47,6 +49,11 @@ from iii_drone_interfaces.srv import (
     SetParameterFromGC,
     UndeclareParameters,
 )
+# A node outside the managed parameter nodes that declared III managed
+# parameters: '<node>: <reason>' (transient local, so a late reader sees it).
+MANAGED_NODE_REFUSED_TOPIC = "/configuration/configuration_server/managed_node_refused"
+MANAGED_PARAMETER_NODES_ENV = "III_CONFIGURATION_MANAGED_PARAMETER_NODES"
+
 from iii_drone_configuration.installed_contracts import (
     load_installed_contract,
     resolve_installed_contract_root,
@@ -172,6 +179,78 @@ class ConfigurationServer(Node):
         self.managed_node_notification_subscription = None
         self.reconcile_timer = None
         self.pending_node_notifications: set[str] = set()
+
+        # Only managed nodes may use III managed parameters: the nodes the
+        # system specification lists for the profile (its managed entities'
+        # parameter_nodes), passed at launch as the managed_parameter_nodes
+        # parameter or III_CONFIGURATION_MANAGED_PARAMETER_NODES (comma
+        # separated). Without a list (tests, a server started by hand) every
+        # node is served, as before.
+        self.managed_parameter_nodes: Optional[frozenset[str]] = self._read_managed_parameter_nodes()
+        self.refused_nodes: dict[str, str] = {}
+        self._refusal_publisher = self.create_publisher(
+            String,
+            MANAGED_NODE_REFUSED_TOPIC,
+            QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL),
+        )
+        if self.managed_parameter_nodes is None:
+            self.get_logger().warn(
+                "No managed_parameter_nodes given: serving III managed parameters to every node that asks. "
+                "The system daemon passes the system specification's managed parameter nodes."
+            )
+        else:
+            self.get_logger().info(
+                "Serving III managed parameters only to the managed parameter nodes of the system "
+                f"specification: {', '.join(sorted(self.managed_parameter_nodes)) or '(none)'}"
+            )
+
+    @staticmethod
+    def normalize_fq_name(name: str) -> str:
+        """'/ns/node' for any spelling ('ns/node', '//ns//node/')."""
+        parts = [part for part in str(name).strip().split("/") if part]
+        return "/" + "/".join(parts)
+
+    def _read_managed_parameter_nodes(self) -> Optional[frozenset[str]]:
+        names: Optional[list[str]] = None
+        try:
+            if not self.has_parameter("managed_parameter_nodes"):
+                self.declare_parameter("managed_parameter_nodes", Parameter.Type.STRING_ARRAY)
+            value = self.get_parameter("managed_parameter_nodes").value
+            if value is not None:
+                names = [str(item) for item in value]
+        except Exception as exc:  # an unset or mistyped parameter: the environment decides
+            self.get_logger().warn(f"managed_parameter_nodes could not be read: {exc}")
+        if names is None:
+            text = os.environ.get(MANAGED_PARAMETER_NODES_ENV)
+            if text is not None:
+                names = [item for item in text.split(",") if item.strip()]
+        if names is None:
+            return None
+        return frozenset(self.normalize_fq_name(name) for name in names)
+
+    def serves(self, node_fq_name: str) -> bool:
+        allowed = self.managed_parameter_nodes
+        return allowed is None or self.normalize_fq_name(node_fq_name) in allowed
+
+    def _refuse_node(self, node_fq_name: str, parameter_names: list[str]) -> None:
+        """A node outside the managed parameter nodes declared III managed parameters."""
+        name = self.normalize_fq_name(node_fq_name)
+        reason = (
+            f"node '{name}' is not a managed parameter node of profile '{self._profile_name}' (the system "
+            "specification's parameter_nodes): only managed nodes may use III managed parameters, so its "
+            f"{len(parameter_names)} managed parameter(s) ({', '.join(parameter_names[:3])}"
+            f"{', ...' if len(parameter_names) > 3 else ''}) are not served"
+        )
+        if self.refused_nodes.get(name) == reason:
+            return
+        self.refused_nodes[name] = reason
+        self.get_logger().error(f"Refused {reason}.")
+        msg = String()
+        msg.data = f"{name}: {reason}"
+        try:
+            self._refusal_publisher.publish(msg)
+        except Exception:
+            pass
 
     def _default_snapshot_file_name(self) -> str:
         return resolve_default_parameter_file_name(self._profile_name)
@@ -691,6 +770,9 @@ class ConfigurationServer(Node):
                     set(parameter_names).intersection(managed_keys)
                 )
                 if not managed_parameter_names:
+                    continue
+                if not self.serves(node_fq_name):
+                    self._refuse_node(node_fq_name, managed_parameter_names)
                     continue
 
                 values = self._call_get_parameters(

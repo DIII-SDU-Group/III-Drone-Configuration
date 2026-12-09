@@ -1255,3 +1255,56 @@ def test_server_shutdown_waits_for_inflight_reconcile_and_stops_the_walk(
     server.reconcile_nodes()
     assert visited == ["/node_a"]
     assert server._call_get_parameters("/node_a", ["/control/mode"]) is None
+
+
+def test_server_serves_managed_parameters_only_to_the_managed_parameter_nodes(
+    configured_server, monkeypatch
+):
+    """Only managed nodes may use III managed parameters: a node outside the
+    system specification's parameter nodes is refused with a logged reason and
+    gets no values (docs/runtime-launch-and-node-graph.md)."""
+    server, _ = configured_server
+    assert server.managed_parameter_nodes is None  # no list: every node, as before
+    server.managed_parameter_nodes = frozenset({"/control/maneuver_controller/maneuver_controller"})
+    updates, errors, refusals = [], [], []
+    monkeypatch.setattr(
+        server,
+        "_get_node_fq_names",
+        lambda: ["/control/maneuver_controller/maneuver_controller", "/arming_authority/arming_authority"],
+    )
+    monkeypatch.setattr(server, "_call_list_parameters", lambda node: ["/control/gains/p"])
+    monkeypatch.setattr(server, "_call_get_parameters", lambda node, names: {"/control/gains/p": 9.0})
+    monkeypatch.setattr(
+        server, "_call_set_parameter", lambda node, name, value: (updates.append(node) or (True, ""))
+    )
+    class Logger:
+        def error(self, text, *args, **kwargs):
+            errors.append(text)
+
+        def __getattr__(self, name):
+            return lambda *args, **kwargs: None
+
+    monkeypatch.setattr(server, "get_logger", lambda: Logger())
+    monkeypatch.setattr(server._refusal_publisher, "publish", lambda msg: refusals.append(msg.data))
+
+    server.reconcile_nodes()
+
+    assert set(server.node_registry) == {"/control/maneuver_controller/maneuver_controller"}
+    assert updates == ["/control/maneuver_controller/maneuver_controller"]
+    assert list(server.refused_nodes) == ["/arming_authority/arming_authority"]
+    assert any("not a managed parameter node" in text for text in errors)
+    assert refusals and refusals[0].startswith("/arming_authority/arming_authority: node")
+    # Refused once, not on every pass.
+    server._last_full_graph_scan_monotonic = float("-inf")
+    server.reconcile_nodes()
+    assert len(refusals) == 1
+
+
+def test_server_matches_node_names_however_they_are_spelled(configured_server, monkeypatch):
+    server, _ = configured_server
+    assert server.normalize_fq_name("control//maneuver_controller/") == "/control/maneuver_controller"
+    server.managed_parameter_nodes = frozenset({"/custom_operation"})
+    assert server.serves("custom_operation") and server.serves("//custom_operation/")
+    assert not server.serves("/custom_operation_manager")
+    monkeypatch.setenv("III_CONFIGURATION_MANAGED_PARAMETER_NODES", "/a/b, c")
+    assert server._read_managed_parameter_nodes() == frozenset({"/a/b", "/c"})
