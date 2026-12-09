@@ -126,6 +126,22 @@
     /control/maneuver_controller/cable_landing_target_lock_max_orthogonal_distance: 0.20
     /control/maneuver_controller/cable_takeoff_min_target_cable_distance: 0.5
     /control/maneuver_controller/use_gripper_status_condition: true
+    # Cable latch confirmation and cable hold check (flight review
+    # 2026-12-08, S1): a latch is a confirmed run of CLOSED frames with the
+    # charger showing the conductor's power, and the conductor must carry
+    # the aircraft at reduced thrust before any Land on the cable.
+    /control/maneuver_controller/cable_latch_confirm_min_frames: 4
+    /control/maneuver_controller/cable_latch_confirm_min_duration_s: 2.5
+    /control/maneuver_controller/cable_latch_require_charging: true
+    /control/maneuver_controller/cable_latch_min_charging_power_w: 5.0
+    /control/maneuver_controller/cable_latch_charging_plateau_tolerance: 0.2
+    /control/maneuver_controller/cable_landing_latch_push_timeout_s: 6.0
+    /control/maneuver_controller/cable_hold_check_stages: 4
+    /control/maneuver_controller/cable_hold_check_min_thrust_fraction: 0.8
+    /control/maneuver_controller/cable_hold_check_stage_duration_s: 0.5
+    /control/maneuver_controller/cable_hold_check_final_hold_s: 1.0
+    /control/maneuver_controller/cable_hold_check_max_sink_m: 0.05
+    /control/maneuver_controller/cable_hold_check_max_sink_velocity_m_s: 0.15
     /control/maneuver_controller/cable_takeoff_max_target_cable_distance: 2.0
     /control/maneuver_controller/cable_takeoff_reached_pose_norm_threshold: 0.15
     /control/maneuver_controller/generate_trajectories_poll_period_ms: 5
