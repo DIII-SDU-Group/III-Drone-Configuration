@@ -1153,6 +1153,102 @@ def test_server_sets_a_managed_parameter_in_its_schema_type(configured_server, m
     assert len(requests) == 3
 
 
+@pytest.fixture
+def server_with_bool_array(monkeypatch, tmp_path):
+    # The shared test schema plus a bool_array parameter (no production
+    # parameter has one yet).
+    schema = yaml.safe_load(TEST_SCHEMA_FILE.read_text(encoding="utf-8"))
+    schema["control"]["axis_enabled"] = {"type": "bool_array", "value": [True, False, True]}
+    schema_file = tmp_path / "bool_array_manifest.yaml"
+    schema_file.write_text(yaml.safe_dump(schema, sort_keys=False), encoding="utf-8")
+    monkeypatch.setenv("III_DRONE_SCHEMA_FILE", str(schema_file))
+    monkeypatch.setenv("CONFIG_BASE_DIR", str(tmp_path))
+    monkeypatch.setenv("III_OPERATIONS_ROOT", str(tmp_path / ".iii/operations"))
+    monkeypatch.setenv("III_TUNING_STATE_ROOT", str(tmp_path / ".iii/tuning"))
+    monkeypatch.setenv("SIMULATION", "true")
+    write_bootstrap_parameter_file(tmp_path)
+    server = ConfigurationServer(
+        node_name="configuration_server_bool_array_test",
+        namespace="/configuration/configuration_server_bool_array_test",
+    )
+    assert server.initialized
+    server.pending_node_notifications.clear()
+    yield server, tmp_path
+    server.begin_shutdown()
+    server.destroy_node()
+
+
+def test_server_sets_a_bool_array_as_booleans(server_with_bool_array, monkeypatch):
+    server, tmp_path = server_with_bool_array
+    name = "/control/axis_enabled"
+    live = {"/node_a": {name: [True, False, True]}}
+    server.node_registry = {
+        node: ManagedNodeRecord(node, sorted(values), dict(values))
+        for node, values in live.items()
+    }
+    set_calls = []
+
+    def set_value(node, parameter, value):
+        set_calls.append(value)
+        live[node][parameter] = value
+        return True, ""
+
+    monkeypatch.setattr(server, "_call_set_parameter", set_value)
+    monkeypatch.setattr(
+        server,
+        "_call_get_parameters",
+        lambda node, names: {item: live[node][item] for item in names},
+    )
+
+    def apply(request_id, value, revision):
+        return server.apply_configuration_transaction_callback(
+            SimpleNamespace(
+                request_json=_transaction_request(
+                    request_id=request_id,
+                    revision=revision,
+                    edits=[{"node_id": "control", "name": name, "value": value}],
+                )
+            ),
+            SimpleNamespace(success=False, message="", result_json=""),
+        )
+
+    refused = apply("bool-array-ints", [1, 0, 1], 0)
+    assert refused.success is False
+    assert f"{name}[0] takes true or false" in refused.message
+    assert set_calls == []
+
+    response = apply("bool-array", [False, False, True], 0)
+    assert response.success, response.message
+    assert set_calls == [[False, False, True]]
+    persisted = yaml.safe_load(
+        _snapshot_path(tmp_path, server.current_parameter_file).read_text()
+    )["/**"]["ros__parameters"]
+    assert persisted[name] == [False, False, True]
+
+
+def test_server_sends_a_bool_array_in_its_schema_type(server_with_bool_array, monkeypatch):
+    server, _ = server_with_bool_array
+    client = SimpleNamespace(wait_for_service=lambda timeout_sec: True)
+    monkeypatch.setattr(server, "create_client", lambda *args, **kwargs: client)
+    monkeypatch.setattr(server, "destroy_client", lambda _: None)
+    requests = []
+
+    def fake_call_client(actual_client, request, timeout_sec):
+        requests.append(request)
+        return SimpleNamespace(results=[SimpleNamespace(successful=True, reason="")])
+
+    monkeypatch.setattr(server, "_call_client", fake_call_client)
+
+    assert server._call_set_parameter("/node_a", "/control/axis_enabled", [True, False]) == (True, "")
+    success, message = server._call_set_parameter("/node_a", "/control/axis_enabled", ["true"])
+
+    value = requests[0].parameters[0].value
+    assert value.type == ParameterType.PARAMETER_BOOL_ARRAY
+    assert list(value.bool_array_value) == [True, False]
+    assert success is False and "takes true or false" in message
+    assert len(requests) == 1
+
+
 def test_server_batch_failure_compensates_every_previously_updated_node_and_key(
     configured_server, monkeypatch
 ):
