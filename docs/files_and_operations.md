@@ -65,8 +65,11 @@ change a profile that already has a living set. `iii config sync --profile
 <profile>` lists the living values that differ from the tracked default, and
 `--mode defaults` writes the default's values (all, or those named with
 `--parameter`) into the living default set after saving the replaced set as a
-`snapshots/pre_sync_*.yaml` snapshot. `iii deploy dev --parameters defaults`
-does the same after a deployment.
+`snapshots/pre_sync_*.yaml` snapshot. While the configuration server runs the
+profile, it does this itself (`sync_default_parameter_set`, the batch Apply
+path: live values at once, boot-only values pending until their node starts);
+with III shut down the CLI writes the files. `iii deploy dev --parameters
+defaults` does the same after a deployment.
 
 ## Common Operations
 

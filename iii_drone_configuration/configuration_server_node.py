@@ -12,7 +12,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
-from typing import Mapping, Optional, Sequence, TYPE_CHECKING
+from typing import Callable, Mapping, Optional, Sequence, TYPE_CHECKING
 
 import threading
 import time
@@ -66,6 +66,7 @@ from iii_drone_configuration.schema_utils import (
     resolve_active_parameter_file,
     resolve_default_parameter_file_name,
     resolve_parameter_set_path,
+    resolve_profile_selector_file,
     resolve_schema_file,
     runtime_profile_name_from_environment,
     seed_runtime_configuration,
@@ -92,6 +93,40 @@ class ManagedNodeRecord:
     values: dict[str, object] = field(default_factory=dict)
     last_seen_monotonic: float = 0.0
     offline_since_monotonic: Optional[float] = None
+
+
+def _fsync_directory(path: Path) -> None:
+    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def _file_bytes(path: Path) -> Optional[bytes]:
+    return path.read_bytes() if path.is_file() else None
+
+
+def _restore_file(path: Path, content: Optional[bytes]) -> None:
+    """Put a file back as it was: these bytes, or absent."""
+
+    if content is None:
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+        return
+    if _file_bytes(path) == content:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.restore")
+    with open(temporary, "wb") as stream:
+        stream.write(content)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.chmod(temporary, 0o640)
+    os.replace(temporary, path)
+    _fsync_directory(path.parent)
 
 
 ###############################################################################
@@ -168,6 +203,7 @@ class ConfigurationServer(Node):
         self.load_parameters_service: Optional[Service] = None
         self.set_parameter_from_gc_service: Optional[Service] = None
         self.apply_configuration_transaction_service: Optional[Service] = None
+        self.sync_default_parameter_set_service: Optional[Service] = None
         self.get_configuration_session_service: Optional[Service] = None
         self.get_configuration_journal_service: Optional[Service] = None
         self.get_parameter_file_service: Optional[Service] = None
@@ -445,6 +481,13 @@ class ConfigurationServer(Node):
             self.apply_configuration_transaction_callback,
             callback_group=self.cb_group,
         )
+        # Same JSON request/result service type as the batch Apply.
+        self.sync_default_parameter_set_service = self.create_service(
+            ApplyConfigurationTransaction,
+            "sync_default_parameter_set",
+            self.sync_default_parameter_set_callback,
+            callback_group=self.cb_group,
+        )
         self.get_configuration_session_service = self.create_service(
             GetConfigurationSession,
             "get_configuration_session",
@@ -523,6 +566,7 @@ class ConfigurationServer(Node):
             "load_parameters_service",
             "set_parameter_from_gc_service",
             "apply_configuration_transaction_service",
+            "sync_default_parameter_set_service",
             "get_configuration_session_service",
             "get_configuration_journal_service",
             "get_parameter_file_service",
@@ -1015,13 +1059,25 @@ class ConfigurationServer(Node):
         value: object,
         require_targets: bool = True,
         allow_constant_override: bool = False,
+        validation_values: Optional[Mapping[str, object]] = None,
     ) -> tuple[bool, str]:
+        """Set one parameter on every running node that declares it.
+
+        ``validation_values`` is the whole parameter map the value is checked
+        in. A batch passes the values it ends with, so constraints between
+        parameters it changes together are not judged halfway through; it
+        then sets the parameter handler's values together once all steps are
+        done.
+        """
+
         with self._state_lock:
             if self.parameter_handler is None or self.native_core is None:
                 return False, "Configuration server is not configured"
 
             try:
-                candidate_values = dict(self.server_values)
+                candidate_values = dict(
+                    self.server_values if validation_values is None else validation_values
+                )
                 candidate_values[parameter_name] = value
                 self.native_core.validate_parameter_value(
                     parameter_name,
@@ -1093,9 +1149,10 @@ class ConfigurationServer(Node):
                         f"{parameter_name}={value!r}"
                     )
 
-            self.parameter_handler.set_param(
-                parameter_name, value, parameter_initialized=False, force_constant=True
-            )
+            if validation_values is None:
+                self.parameter_handler.set_param(
+                    parameter_name, value, parameter_initialized=False, force_constant=True
+                )
             self.server_values[parameter_name] = value
             return True, ""
 
@@ -1456,20 +1513,34 @@ class ConfigurationServer(Node):
         plan: TransactionPlan,
         *,
         updated_live_names: Sequence[str],
+        restore: Optional[Callable[[], object]] = None,
+        require_live_targets: bool = True,
     ) -> tuple[bool, dict[str, object], str | None]:
         errors: list[str] = []
         self._pending_boot_values = dict(plan.previous_pending_boot_values)
+        previous_values = {
+            **plan.previous_active_values,
+            **plan.previous_pending_boot_values,
+        }
         for name in reversed(list(updated_live_names)):
             success, message = self._apply_shared_parameter_update(
                 name,
                 plan.previous_active_values[name],
-                require_targets=True,
+                require_targets=require_live_targets,
                 allow_constant_override=True,
+                validation_values=previous_values,
             )
             if not success:
                 errors.append(f"{name}: {message}")
+        if updated_live_names:
+            try:
+                self.parameter_handler.set_params(
+                    {name: self.server_values[name] for name in updated_live_names}
+                )
+            except Exception as exc:
+                errors.append(f"parameter handler: {exc}")
         try:
-            self._sync_runtime_parameter_file()
+            (restore or self._sync_runtime_parameter_file)()
         except Exception as exc:
             errors.append(f"persistence: {exc}")
         observations = self._transaction_observations(
@@ -1484,8 +1555,23 @@ class ConfigurationServer(Node):
         return not errors, observations, "; ".join(errors) or None
 
     def _execute_configuration_transaction(
-        self, document: Mapping[str, object]
+        self,
+        document: Mapping[str, object],
+        *,
+        persist: Optional[Callable[[], object]] = None,
+        restore: Optional[Callable[[], object]] = None,
+        require_live_targets: bool = True,
     ) -> dict[str, object]:
+        """Prepare, apply, persist and commit one durable batch.
+
+        ``persist`` writes the accepted values to disk; by default a runtime
+        snapshot that becomes the active set (GUI Apply). ``restore`` undoes
+        a custom ``persist`` when the batch is compensated.
+        ``require_live_targets=False`` accepts a runtime-changeable value no
+        running node declares: it is persisted, and the node takes it from
+        the server when it starts.
+        """
+
         store = self._require_tuning_store()
         request_edits = self._prepare_transaction_edits(document["edits"])
         current_status = store.status()
@@ -1514,21 +1600,37 @@ class ConfigurationServer(Node):
         plan = plan_or_result
         updated_live_names: list[str] = []
         commit_started = False
+        # The batch is validated as a whole by prepare(); each live step is
+        # checked against the values the batch ends with.
+        final_values = {
+            **plan.desired_active_values,
+            **plan.desired_pending_boot_values,
+        }
         try:
             for edit in plan.edits:
                 name = edit["name"]
                 if edit["restart_required"] != "none":
-                    self._pending_boot_values[name] = edit["value"]
+                    # A value set back to the one the running graph booted
+                    # with is no longer pending; follow the durable plan.
+                    if name in plan.desired_pending_boot_values:
+                        self._pending_boot_values[name] = edit["value"]
+                    else:
+                        self._pending_boot_values.pop(name, None)
                     continue
                 success, message = self._apply_shared_parameter_update(
                     name,
                     edit["value"],
-                    require_targets=True,
+                    require_targets=require_live_targets,
+                    validation_values=final_values,
                 )
                 if not success:
                     raise TuningError(message)
                 updated_live_names.append(name)
-            self._sync_runtime_parameter_file()
+            if updated_live_names:
+                self.parameter_handler.set_params(
+                    {name: self.server_values[name] for name in updated_live_names}
+                )
+            (persist or self._sync_runtime_parameter_file)()
             observations = self._transaction_observations(updated_live_names)
             commit_started = True
             result = store.commit(
@@ -1552,7 +1654,10 @@ class ConfigurationServer(Node):
                 ):
                     return last_result
             compensated, observations, rollback_error = self._rollback_transaction(
-                plan, updated_live_names=updated_live_names
+                plan,
+                updated_live_names=updated_live_names,
+                restore=restore,
+                require_live_targets=require_live_targets,
             )
             reason = str(exc)
             if rollback_error:
@@ -1569,6 +1674,276 @@ class ConfigurationServer(Node):
             try:
                 document = self._parse_transaction_request(request.request_json)
                 result = self._execute_configuration_transaction(document)
+                response.success = bool(result.get("ok"))
+                response.message = str(result.get("reason") or "")
+                response.result_json = self._canonical_json(result)
+            except Exception as exc:
+                response.success = False
+                response.message = str(exc)
+                response.result_json = ""
+            return response
+
+    _DEFAULT_SYNC_REQUEST_SCHEMA = "iii.configuration-default-sync-request/v1"
+    _DEFAULT_SYNC_RESULT_SCHEMA = "iii.configuration-default-sync-result/v1"
+    _DEFAULT_SET_REFERENCE = "tracked/default.yaml"
+    _PRE_SYNC_SNAPSHOT_PREFIX = "pre_sync_"
+
+    def _parse_default_sync_request(self, raw: str) -> dict[str, object]:
+        document = self._parse_canonical_request(
+            raw,
+            schema=self._DEFAULT_SYNC_REQUEST_SCHEMA,
+            fields={
+                "schema",
+                "request_id",
+                "expected_revision",
+                "operator_id",
+                "edits",
+                "expected_default_sha256",
+                "sections",
+            },
+            label="default parameter set sync request",
+        )
+        edits = document["edits"]
+        if (
+            not isinstance(edits, list)
+            or not edits
+            or any(not isinstance(edit, dict) or set(edit) != {"name", "value"} for edit in edits)
+        ):
+            raise TuningError("default sync edits must be a non-empty list of {name, value}")
+        expected = document["expected_default_sha256"]
+        if expected is not None and (
+            not isinstance(expected, str)
+            or len(expected) != 64
+            or any(character not in "0123456789abcdef" for character in expected)
+        ):
+            raise TuningError("expected_default_sha256 must be null or a SHA-256 hex digest")
+        sections = document["sections"]
+        if sections is not None and (not isinstance(sections, dict) or "/**" in sections):
+            raise TuningError("sections must be null or a mapping without the '/**' scope")
+        return document
+
+    def _write_pre_sync_snapshot(self, content: bytes) -> str:
+        """Copy the living default into a new snapshot; never replaces a file."""
+
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        for attempt in range(100):
+            suffix = "" if attempt == 0 else f"_{attempt}"
+            reference = f"snapshots/{self._PRE_SYNC_SNAPSHOT_PREFIX}{stamp}{suffix}.yaml"
+            path = resolve_parameter_set_path(self._profile_name, reference)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640)
+            except FileExistsError:
+                continue
+            with os.fdopen(descriptor, "wb") as stream:
+                stream.write(content)
+                stream.flush()
+                os.fsync(stream.fileno())
+            _fsync_directory(path.parent)
+            return reference
+        raise TuningError("no free pre-sync snapshot name")
+
+    def _sync_default_parameter_set(
+        self, document: Mapping[str, object]
+    ) -> dict[str, object]:
+        """Write values into the living default set and select it, as one batch.
+
+        The values go through the durable batch Apply: runtime-changeable
+        values are set on the running nodes and read back, boot-only values
+        are persisted and stay pending until their node starts again. Instead
+        of a runtime snapshot, the accepted values are written into
+        ``tracked/default.yaml``, which becomes the active set. The default it
+        replaces is first copied to ``snapshots/pre_sync_<UTC>.yaml``. When
+        the batch fails, the live values are compensated and the default file
+        and selector are put back byte for byte.
+        """
+
+        store = self._require_tuning_store()
+        if self.native_core is None or self.parameter_handler is None:
+            raise TuningError("configuration server is not initialized")
+        status = store.status()
+        result: dict[str, object] = {
+            "schema": self._DEFAULT_SYNC_RESULT_SCHEMA,
+            "ok": False,
+            "status": "rejected",
+            "reason": None,
+            "runtime_profile": self._profile_name,
+            "set": self._DEFAULT_SET_REFERENCE,
+            "snapshot": None,
+            "selected": False,
+            "live": [],
+            "pending": [],
+            "not_running": [],
+            "restored": None,
+            "revision": status["revision"],
+            "transaction": None,
+        }
+
+        def rejected(reason: str) -> dict[str, object]:
+            return {**result, "reason": reason}
+
+        if status["divergent"]:
+            return rejected(
+                "configuration is divergent; reconcile exact observed values before further writes"
+            )
+        if document["expected_revision"] != status["revision"]:
+            return rejected(
+                f"the configuration changed after planning (revision {status['revision']}, "
+                f"planned at {document['expected_revision']}); plan again"
+            )
+        default_path = resolve_parameter_set_path(
+            self._profile_name, self._DEFAULT_SET_REFERENCE
+        )
+        if default_path.is_symlink() or (
+            default_path.exists() and not default_path.is_file()
+        ):
+            return rejected(f"the living default set is not a regular file: {default_path}")
+        previous_default = default_path.read_bytes() if default_path.is_file() else None
+        actual_sha256 = (
+            hashlib.sha256(previous_default).hexdigest()
+            if previous_default is not None
+            else None
+        )
+        if actual_sha256 != document["expected_default_sha256"]:
+            return rejected("the living default set changed after planning; plan again")
+        edits: list[dict[str, object]] = []
+        restart: dict[str, str] = {}
+        for edit in document["edits"]:
+            name = edit["name"]
+            if not isinstance(name, str) or name not in self.managed_keys:
+                return rejected(f"not a managed parameter: {name}")
+            restart[name] = self._restart_semantics(name)
+            edits.append({"node_id": "configuration", "name": name, "value": edit["value"]})
+        not_running = sorted(
+            name
+            for name, kind in restart.items()
+            if kind == "none" and not self._group_nodes_for_parameter(name)
+        )
+
+        if document["sections"] is not None:
+            sections = dict(document["sections"])
+        else:
+            # A partial sync keeps the replaced default's other sections.
+            previous_document = (
+                yaml.safe_load(previous_default.decode("utf-8")) if previous_default else None
+            )
+            sections = (
+                {key: value for key, value in previous_document.items() if key != "/**"}
+                if isinstance(previous_document, dict)
+                else {}
+            )
+
+        selector_path = resolve_profile_selector_file(self._profile_name)
+        previous_selector = (
+            selector_path.read_bytes() if selector_path.is_file() else None
+        )
+        previous_state = (
+            self.current_parameter_file,
+            self._default_parameter_file_path,
+            dict(self._boot_server_values),
+            self._boot_current_parameter_file,
+            self._boot_default_parameter_file_path,
+            self._boot_default_snapshot_file_name,
+            self._runtime_snapshot_file_name,
+        )
+        # Never overwrite without a copy.
+        snapshot = (
+            self._write_pre_sync_snapshot(previous_default)
+            if previous_default is not None
+            else None
+        )
+
+        def persist() -> None:
+            values = self._effective_boot_values()
+            save_parameter_file(
+                default_path, {**build_parameter_file_data(values), **sections}
+            )
+            persist_active_parameter_set_reference(
+                self._profile_name, self._DEFAULT_SET_REFERENCE
+            )
+            self.current_parameter_file = self._DEFAULT_SET_REFERENCE
+            self._default_parameter_file_path = default_path
+            self._mark_current_configuration_as_default_baseline(
+                self._DEFAULT_SET_REFERENCE, default_path
+            )
+            # The default file now holds the pending boot values too.
+            self._boot_server_values = values
+            self._runtime_snapshot_file_name = None
+
+        def restore() -> None:
+            _restore_file(default_path, previous_default)
+            _restore_file(selector_path, previous_selector)
+            (
+                self.current_parameter_file,
+                self._default_parameter_file_path,
+                self._boot_server_values,
+                self._boot_current_parameter_file,
+                self._boot_default_parameter_file_path,
+                self._boot_default_snapshot_file_name,
+                self._runtime_snapshot_file_name,
+            ) = previous_state
+
+        try:
+            transaction = self._execute_configuration_transaction(
+                {
+                    "schema": "iii.configuration-transaction-request/v1",
+                    "request_id": document["request_id"],
+                    "expected_revision": document["expected_revision"],
+                    "operator_id": document["operator_id"],
+                    "edits": edits,
+                },
+                persist=persist,
+                restore=restore,
+                require_live_targets=False,
+            )
+        except Exception:
+            if snapshot is not None and _file_bytes(default_path) == previous_default:
+                self._delete_parameter_set_file(snapshot)
+            raise
+        durable = store.status()
+        ok = bool(transaction.get("ok"))
+        unchanged = (
+            _file_bytes(default_path) == previous_default
+            and _file_bytes(selector_path) == previous_selector
+        )
+        # A previously active set other than the default (also a runtime
+        # snapshot of earlier Applies) is left in place as a copy.
+        if not ok and snapshot is not None and _file_bytes(default_path) == previous_default:
+            # Nothing was replaced, so the copy is not needed.
+            self._delete_parameter_set_file(snapshot)
+            snapshot = None
+        return {
+            **result,
+            "ok": ok,
+            "status": str(transaction.get("status") or ("committed" if ok else "rejected")),
+            "reason": transaction.get("reason"),
+            "snapshot": snapshot,
+            "selected": ok and self.current_parameter_file == self._DEFAULT_SET_REFERENCE,
+            "live": sorted(
+                name
+                for name, kind in restart.items()
+                if kind == "none" and name not in not_running
+            ),
+            "pending": sorted(
+                name for name in restart if name in durable["pending_boot_values"]
+            ),
+            "not_running": not_running,
+            "restored": None if ok else unchanged,
+            "revision": durable["revision"],
+            "transaction": transaction,
+        }
+
+    def _delete_parameter_set_file(self, reference: str) -> None:
+        try:
+            resolve_parameter_set_path(self._profile_name, reference).unlink()
+        except FileNotFoundError:
+            pass
+
+    def sync_default_parameter_set_callback(self, request, response):
+        with self._state_lock:
+            try:
+                document = self._parse_default_sync_request(request.request_json)
+                result = self._sync_default_parameter_set(document)
                 response.success = bool(result.get("ok"))
                 response.message = str(result.get("reason") or "")
                 response.result_json = self._canonical_json(result)

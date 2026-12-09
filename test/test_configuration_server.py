@@ -1308,3 +1308,302 @@ def test_server_matches_node_names_however_they_are_spelled(configured_server, m
     assert not server.serves("/custom_operation_manager")
     monkeypatch.setenv("III_CONFIGURATION_MANAGED_PARAMETER_NODES", "/a/b, c")
     assert server._read_managed_parameter_nodes() == frozenset({"/a/b", "/c"})
+
+
+def _default_sync_request(
+    *, request_id, revision, edits, expected_sha256, sections=None
+):
+    value = {
+        "schema": "iii.configuration-default-sync-request/v1",
+        "request_id": request_id,
+        "expected_revision": revision,
+        "operator_id": "iii-config-sync",
+        "edits": edits,
+        "expected_default_sha256": expected_sha256,
+        "sections": sections,
+    }
+    return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+
+def _sync_default(server, **kwargs):
+    response = server.sync_default_parameter_set_callback(
+        SimpleNamespace(request_json=_default_sync_request(**kwargs)),
+        SimpleNamespace(success=False, message="", result_json=""),
+    )
+    return response, (json.loads(response.result_json) if response.result_json else None)
+
+
+def _live_graph(server, monkeypatch, *, reject=None):
+    live = {
+        "/node_a": {"/control/gains/p": 1.5, "/control/gains/i": 0.3, "/control/mode": "auto"},
+        "/node_b": {"/control/gains/p": 1.5, "/control/mode": "auto"},
+    }
+    server.node_registry = {
+        node: ManagedNodeRecord(node, sorted(values), dict(values))
+        for node, values in live.items()
+    }
+
+    def set_value(node, name, value):
+        if reject is not None and reject(node, name, value):
+            return False, "rejected by node"
+        live[node][name] = value
+        return True, ""
+
+    monkeypatch.setattr(server, "_call_set_parameter", set_value)
+    monkeypatch.setattr(
+        server,
+        "_call_get_parameters",
+        lambda node, names: {name: live[node][name] for name in names},
+    )
+    return live
+
+
+def _sha256(path):
+    import hashlib
+
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_default_sync_applies_live_values_persists_boot_values_and_selects_the_default(
+    configured_server, monkeypatch
+):
+    server, tmp_path = configured_server
+    live = _live_graph(server, monkeypatch)
+    default = _snapshot_path(tmp_path, "tracked/default.yaml")
+    document = yaml.safe_load(default.read_text())
+    document["sensor"] = {"device": "/dev/ttyUSB0"}
+    default.write_text(yaml.safe_dump(document, sort_keys=False))
+    previous = default.read_bytes()
+    # A GUI Apply made a runtime snapshot the active set.
+    applied = server.apply_configuration_transaction_callback(
+        SimpleNamespace(
+            request_json=_transaction_request(
+                request_id="gui-apply",
+                revision=0,
+                edits=[{"node_id": "control", "name": "/control/mode", "value": "manual"}],
+            )
+        ),
+        SimpleNamespace(success=False, message="", result_json=""),
+    )
+    assert applied.success
+    runtime_snapshot = server.current_parameter_file
+    assert runtime_snapshot.startswith("snapshots/runtime_parameters_")
+
+    response, result = _sync_default(
+        server,
+        request_id="sync-1",
+        revision=1,
+        expected_sha256=_sha256(default),
+        edits=[
+            {"name": "/control/gains/p", "value": 2.5},
+            {"name": "/control/immutable_name", "value": "beta"},
+            {"name": "/control/enabled", "value": False},
+        ],
+    )
+
+    assert response.success, response.message
+    assert result["status"] == "committed" and result["revision"] == 2
+    assert result["live"] == ["/control/gains/p"]
+    assert result["pending"] == ["/control/immutable_name"]
+    # No running node declares it: persisted, taken by the node at its start.
+    assert result["not_running"] == ["/control/enabled"]
+    assert result["selected"] is True and result["set"] == "tracked/default.yaml"
+    assert all(values["/control/gains/p"] == 2.5 for values in live.values())
+    assert server.server_values["/control/immutable_name"] == "alpha"
+    assert server._pending_boot_values == {"/control/immutable_name": "beta"}
+    # The replaced default is kept byte for byte.
+    assert _snapshot_path(tmp_path, result["snapshot"]).read_bytes() == previous
+    assert result["snapshot"].startswith("snapshots/pre_sync_")
+    written = yaml.safe_load(default.read_text())
+    values = written["/**"]["ros__parameters"]
+    assert values["/control/gains/p"] == 2.5
+    assert values["/control/immutable_name"] == "beta"
+    assert values["/control/enabled"] is False
+    assert values["/control/mode"] == "manual"  # the earlier Apply stays
+    assert written["sensor"] == {"device": "/dev/ttyUSB0"}
+    assert _bootstrap_default_snapshot_file(tmp_path) == "tracked/default.yaml"
+    assert server.current_parameter_file == "tracked/default.yaml"
+    # The earlier active set is left in place as a copy.
+    assert _snapshot_path(tmp_path, runtime_snapshot).is_file()
+    status = server._require_tuning_store().status()
+    assert status["pending_boot_values"] == {"/control/immutable_name": "beta"}
+    assert status["last_result"]["persistence_reference"] == "tracked/default.yaml"
+
+    # The session stays consistent: a later GUI Apply is accepted.
+    later = server.apply_configuration_transaction_callback(
+        SimpleNamespace(
+            request_json=_transaction_request(
+                request_id="gui-apply-2",
+                revision=2,
+                edits=[{"node_id": "control", "name": "/control/gains/p", "value": 3.0}],
+            )
+        ),
+        SimpleNamespace(success=False, message="", result_json=""),
+    )
+    assert later.success, later.message
+
+
+def test_default_sync_given_sections_replace_the_defaults_other_sections(
+    configured_server, monkeypatch
+):
+    server, tmp_path = configured_server
+    _live_graph(server, monkeypatch)
+    default = _snapshot_path(tmp_path, "tracked/default.yaml")
+
+    response, _result = _sync_default(
+        server,
+        request_id="sync-sections",
+        revision=0,
+        expected_sha256=_sha256(default),
+        edits=[{"name": "/control/gains/p", "value": 2.0}],
+        sections={"sensor": {"device": "/dev/ttyACM0"}},
+    )
+
+    assert response.success, response.message
+    assert yaml.safe_load(default.read_text())["sensor"] == {"device": "/dev/ttyACM0"}
+
+
+def test_default_sync_failure_compensates_and_restores_the_default_and_selector(
+    configured_server, monkeypatch
+):
+    server, tmp_path = configured_server
+    live = _live_graph(
+        server,
+        monkeypatch,
+        reject=lambda node, name, value: node == "/node_b" and name == "/control/mode",
+    )
+    default = _snapshot_path(tmp_path, "tracked/default.yaml")
+    selector = tmp_path / "iii_drone" / "profiles" / "sim.yaml"
+    default_before, selector_before = default.read_bytes(), selector.read_bytes()
+
+    response, result = _sync_default(
+        server,
+        request_id="sync-fails",
+        revision=0,
+        expected_sha256=_sha256(default),
+        edits=[
+            {"name": "/control/gains/p", "value": 2.5},
+            {"name": "/control/mode", "value": "manual"},
+            {"name": "/control/immutable_name", "value": "beta"},
+        ],
+    )
+
+    assert response.success is False
+    assert result["status"] == "aborted" and result["restored"] is True
+    assert "rejected by node" in result["reason"]
+    assert all(values["/control/gains/p"] == 1.5 for values in live.values())
+    assert all(values["/control/mode"] == "auto" for values in live.values())
+    assert server._pending_boot_values == {}
+    assert default.read_bytes() == default_before
+    assert selector.read_bytes() == selector_before
+    assert result["snapshot"] is None
+    assert not list((default.parent.parent / "snapshots").glob("pre_sync_*.yaml"))
+    status = server._require_tuning_store().status()
+    assert status["revision"] == 0 and status["divergent"] is False
+
+
+@pytest.mark.parametrize("stale", ["revision", "default"])
+def test_default_sync_refuses_a_plan_that_no_longer_matches(
+    configured_server, monkeypatch, stale
+):
+    server, tmp_path = configured_server
+    _live_graph(server, monkeypatch)
+    default = _snapshot_path(tmp_path, "tracked/default.yaml")
+    expected = _sha256(default)
+    if stale == "default":
+        default.write_text(default.read_text() + "\n# edited\n")
+    before = default.read_bytes()
+
+    response, result = _sync_default(
+        server,
+        request_id="sync-stale",
+        revision=5 if stale == "revision" else 0,
+        expected_sha256=expected,
+        edits=[{"name": "/control/gains/p", "value": 2.5}],
+    )
+
+    assert response.success is False and result["status"] == "rejected"
+    assert "plan again" in result["reason"]
+    assert default.read_bytes() == before
+    assert not (default.parent.parent / "snapshots").exists() or not list(
+        (default.parent.parent / "snapshots").glob("pre_sync_*.yaml")
+    )
+
+
+def test_default_sync_rejects_noncanonical_or_extended_requests(configured_server):
+    server, _ = configured_server
+    for raw in (
+        '{"schema": "iii.configuration-default-sync-request/v1"}',
+        json.dumps(
+            {
+                "schema": "iii.configuration-default-sync-request/v1",
+                "request_id": "x",
+                "expected_revision": 0,
+                "operator_id": "y",
+                "edits": [],
+                "expected_default_sha256": None,
+                "sections": None,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        ),
+    ):
+        response = server.sync_default_parameter_set_callback(
+            SimpleNamespace(request_json=raw),
+            SimpleNamespace(success=False, message="", result_json=""),
+        )
+        assert response.success is False and response.result_json == ""
+
+
+def test_batch_steps_are_checked_against_the_values_the_batch_ends_with(
+    configured_server, monkeypatch
+):
+    server, _ = configured_server
+    live = _live_graph(server, monkeypatch)
+
+    # i (max: p) is applied first; only the final p makes 5.0 valid.
+    response = server.apply_configuration_transaction_callback(
+        SimpleNamespace(
+            request_json=_transaction_request(
+                request_id="cross-constraint",
+                revision=0,
+                edits=[
+                    {"node_id": "control", "name": "/control/gains/i", "value": 5.0},
+                    {"node_id": "control", "name": "/control/gains/p", "value": 6.0},
+                ],
+            )
+        ),
+        SimpleNamespace(success=False, message="", result_json=""),
+    )
+
+    assert response.success, response.message
+    assert live["/node_a"]["/control/gains/i"] == 5.0
+    assert live["/node_a"]["/control/gains/p"] == 6.0
+
+
+def test_a_boot_value_set_back_to_the_booted_value_is_no_longer_pending(
+    configured_server, monkeypatch
+):
+    server, _ = configured_server
+    _live_graph(server, monkeypatch)
+
+    def apply(request_id, revision, value):
+        return server.apply_configuration_transaction_callback(
+            SimpleNamespace(
+                request_json=_transaction_request(
+                    request_id=request_id,
+                    revision=revision,
+                    edits=[
+                        {"node_id": "control", "name": "/control/immutable_name", "value": value}
+                    ],
+                )
+            ),
+            SimpleNamespace(success=False, message="", result_json=""),
+        )
+
+    assert apply("boot-1", 0, "beta").success
+    assert server._pending_boot_values == {"/control/immutable_name": "beta"}
+    assert apply("boot-2", 1, "alpha").success
+    assert server._pending_boot_values == {}
+    # The runtime and the durable session agree, so further writes proceed.
+    assert apply("boot-3", 2, "gamma").success
