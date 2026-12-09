@@ -64,14 +64,7 @@ class ExecutorHarness:
     def shutdown(self):
         managed_nodes = list(reversed(self.nodes))
 
-        try:
-            self.server.trigger_deactivate()
-        except Exception:
-            pass
-        try:
-            self.server.trigger_cleanup()
-        except Exception:
-            pass
+        self.server.begin_shutdown()
 
         for node in managed_nodes:
             self.executor.remove_node(node)
@@ -140,8 +133,7 @@ def running_graph(monkeypatch, tmp_path):
     write_bootstrap_parameter_file(tmp_path)
 
     server = ConfigurationServer(node_name="configuration_server_e2e", namespace="/configuration/configuration_server")
-    assert server.trigger_configure().name == "SUCCESS"
-    assert server.trigger_activate().name == "SUCCESS"
+    assert server.initialized
 
     harness = ExecutorHarness(server)
     client_node = Node("configuration_e2e_client")
@@ -334,5 +326,121 @@ def test_cpp_managed_node_discovers_and_syncs_with_server(running_graph, cpp_nod
         try:
             process.wait(timeout=5.0)
         except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5.0)
+
+
+def test_a_value_applied_with_no_node_running_is_taken_when_the_node_starts(running_graph):
+    # The always-on server while the stack is stopped: no managed node runs.
+    harness, server, client_node, _ = running_graph
+    request = SetParameterFromGC.Request()
+    request.parameter_name = "/control/gains/p"
+    request.parameter_string_value = "4.75"
+    response = call_service(
+        client_node,
+        SetParameterFromGC,
+        "/configuration/configuration_server/set_parameter_from_gc",
+        request,
+    )
+    assert response.success, response.message
+    assert "no running node declares it" in response.message
+
+    # The stack starts: the node declares, announces itself, and the server
+    # sets the value applied while it was not running.
+    node = make_managed_node(Node, "py_started_after_apply")
+    harness.add_node(node)
+    wait_until(
+        lambda: node.get_parameter("/control/gains/p").value == pytest.approx(4.75),
+        timeout=DISCOVERY_TIMEOUT_SECONDS,
+        message="started node did not take the value applied while it was not running",
+    )
+    wait_until(
+        lambda: node.get_fully_qualified_name() in server.node_registry,
+        timeout=DISCOVERY_TIMEOUT_SECONDS,
+        message="started node not discovered",
+    )
+
+
+def _server_process(tmp_path, *, namespace, schema=None):
+    import sys
+
+    environment = dict(os.environ)
+    environment.update(
+        {
+            "III_DRONE_SCHEMA_FILE": str(schema or TEST_SCHEMA_FILE),
+            "CONFIG_BASE_DIR": str(tmp_path),
+            "III_OPERATIONS_ROOT": str(tmp_path / "operations"),
+            "III_TUNING_STATE_ROOT": str(tmp_path / "tuning"),
+            "SIMULATION": "true",
+            "III_SYSTEM_PROFILE": "sim",
+            "PYTHONUNBUFFERED": "1",
+        }
+    )
+    return subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "iii_drone_configuration.configuration_server_node",
+            "--ros-args",
+            "-r",
+            f"__ns:={namespace}",
+        ],
+        env=environment,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+
+
+def test_the_server_process_reports_ready_and_stops_cleanly_on_sigterm(tmp_path):
+    from std_msgs.msg import Header
+
+    from iii_drone_configuration.configuration_server_node import HEARTBEAT_TOPIC
+
+    write_bootstrap_parameter_file(tmp_path)
+    namespace = "/configuration/process_test"
+    heartbeats = []
+    observer = Node("configuration_process_observer")
+    observer.create_subscription(Header, HEARTBEAT_TOPIC, heartbeats.append, 10)
+    executor = executors.SingleThreadedExecutor()
+    executor.add_node(observer)
+    process = _server_process(tmp_path, namespace=namespace)
+    try:
+        deadline = time.monotonic() + 30.0
+        while time.monotonic() < deadline and not heartbeats:
+            executor.spin_once(timeout_sec=0.1)
+            assert process.poll() is None, process.stdout.read()
+        assert heartbeats, "no readiness heartbeat from the server process"
+        assert heartbeats[-1].frame_id == "sim"
+        # Ready means every service is up.
+        from iii_drone_interfaces.srv import ApplyConfigurationTransaction
+
+        client = observer.create_client(
+            ApplyConfigurationTransaction, f"{namespace}/apply_configuration_transaction"
+        )
+        assert client.wait_for_service(timeout_sec=5.0)
+
+        process.send_signal(signal.SIGTERM)
+        assert process.wait(timeout=15.0) == 0
+        output = process.stdout.read()
+        assert "stopping" in output, output
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5.0)
+        executor.remove_node(observer)
+        observer.destroy_node()
+
+
+def test_the_server_process_exits_with_an_error_when_it_cannot_load(tmp_path):
+    write_bootstrap_parameter_file(tmp_path)
+    process = _server_process(
+        tmp_path, namespace="/configuration/broken_test", schema=tmp_path / "missing.yaml"
+    )
+    try:
+        assert process.wait(timeout=30.0) == 1
+        assert "could not start" in process.stdout.read()
+    finally:
+        if process.poll() is None:
             process.kill()
             process.wait(timeout=5.0)

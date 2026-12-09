@@ -5,7 +5,6 @@ import pytest
 import yaml
 
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup, ReentrantCallbackGroup
-from rclpy.lifecycle import TransitionCallbackReturn
 
 from iii_drone_configuration.configuration_server_node import (
     ConfigurationServer,
@@ -24,18 +23,19 @@ def configured_server(monkeypatch, tmp_path):
     monkeypatch.setenv("SIMULATION", "true")
     write_bootstrap_parameter_file(tmp_path)
 
+    # A plain node: constructing it loads the profile and opens the services.
     server = ConfigurationServer(
         node_name="configuration_server_test",
         namespace="/configuration/configuration_server",
     )
-    assert server.trigger_configure() == TransitionCallbackReturn.SUCCESS
+    assert server.initialized
+    # The tests give the server their own graph: forget the nodes of whatever
+    # ROS graph it saw at its start.
+    server.pending_node_notifications.clear()
 
     yield server, tmp_path
 
-    try:
-        server.trigger_cleanup()
-    except Exception:
-        pass
+    server.begin_shutdown()
     server.destroy_node()
 
 
@@ -110,14 +110,11 @@ def test_server_uses_explicit_hil_runtime_identity(monkeypatch, tmp_path):
     )
     try:
         assert server._profile_name == "hil"
-        assert server.trigger_configure() == TransitionCallbackReturn.SUCCESS
+        assert server.initialized
         assert server.current_parameter_file == "tracked/default.yaml"
         assert (tmp_path / ".iii/operations").is_dir()
     finally:
-        try:
-            server.trigger_cleanup()
-        except Exception:
-            pass
+        server.begin_shutdown()
         server.destroy_node()
 
 
@@ -201,7 +198,7 @@ def test_server_reconcile_does_not_restore_stale_value_during_live_update(
     )
 
 
-def test_server_reconcile_cancels_when_cleanup_clears_authority(
+def test_server_reconcile_cancels_when_the_authority_is_cleared(
     configured_server, monkeypatch
 ):
     server, _ = configured_server
@@ -894,8 +891,12 @@ def test_server_boot_parameter_path_rejects_nonconstant_parameter(configured_ser
     assert "not a constant parameter" in result.message
 
 
-def test_server_set_parameter_from_gc_requires_live_targets(configured_server):
-    server, _ = configured_server
+def test_server_set_parameter_from_gc_persists_a_value_no_running_node_declares(
+    configured_server,
+):
+    # The server runs while the stack is stopped: a runtime-changeable value
+    # is persisted in the active set and its node takes it when it starts.
+    server, tmp_path = configured_server
 
     request = SimpleNamespace(
         parameter_name="/control/gains/p", parameter_string_value="2.75"
@@ -903,11 +904,16 @@ def test_server_set_parameter_from_gc_requires_live_targets(configured_server):
     response = SimpleNamespace(success=False, message="")
     result = server.set_parameter_from_gc_callback(request, response)
 
-    assert not result.success
-    assert "No running nodes currently declare" in result.message
+    assert result.success, result.message
+    assert "no running node declares it" in result.message
+    assert server.server_values["/control/gains/p"] == pytest.approx(2.75)
+    active = yaml.safe_load(
+        _snapshot_path(tmp_path, server.current_parameter_file).read_text(encoding="utf-8")
+    )
+    assert active["/**"]["ros__parameters"]["/control/gains/p"] == pytest.approx(2.75)
 
 
-def test_server_set_parameter_from_gc_reconciles_before_rejecting_live_update(
+def test_server_set_parameter_from_gc_reconciles_before_persisting_only(
     configured_server, monkeypatch
 ):
     server, _ = configured_server
@@ -921,8 +927,12 @@ def test_server_set_parameter_from_gc_reconciles_before_rejecting_live_update(
             )
         )
 
+    # The node has just announced itself: it is reconciled before the value
+    # would be persisted only, so it is set live.
+    server.pending_node_notifications.add("/mission/mission_executor/mission_executor")
     monkeypatch.setattr(server, "reconcile_nodes", fake_reconcile)
-    monkeypatch.setattr(server, "_call_set_parameter", lambda *args: (True, ""))
+    calls = []
+    monkeypatch.setattr(server, "_call_set_parameter", lambda *args: calls.append(args) or (True, ""))
     monkeypatch.setattr(
         server,
         "_call_get_parameters",
@@ -938,6 +948,8 @@ def test_server_set_parameter_from_gc_reconciles_before_rejecting_live_update(
     result = server.set_parameter_from_gc_callback(request, response)
 
     assert result.success
+    assert "no running node declares it" not in result.message
+    assert calls == [("/mission/mission_executor/mission_executor", "/control/mode", "manual")]
     assert server.server_values["/control/mode"] == "manual"
 
 
@@ -1607,3 +1619,429 @@ def test_a_boot_value_set_back_to_the_booted_value_is_no_longer_pending(
     assert server._pending_boot_values == {}
     # The runtime and the durable session agree, so further writes proceed.
     assert apply("boot-3", 2, "gamma").success
+
+
+# -- An always-on, plain node ------------------------------------------------
+#
+# The configuration server is a boot-level entity of the system daemon: it runs
+# whenever III is booted, also while the stack is stopped, and is restarted
+# (with a backoff) when it exits.
+
+
+def _apply(server, *, request_id, revision, edits):
+    response = server.apply_configuration_transaction_callback(
+        SimpleNamespace(
+            request_json=_transaction_request(
+                request_id=request_id, revision=revision, edits=edits
+            )
+        ),
+        SimpleNamespace(success=False, message="", result_json=""),
+    )
+    return response, (json.loads(response.result_json) if response.result_json else None)
+
+
+def _active_set_values(server):
+    from iii_drone_configuration.schema_utils import resolve_active_parameter_file
+
+    # What a managed node reads when it starts: the profile's active set.
+    path = resolve_active_parameter_file(server._profile_name)
+    return yaml.safe_load(path.read_text(encoding="utf-8"))["/**"]["ros__parameters"]
+
+
+def test_the_server_is_a_plain_node_ready_once_constructed(configured_server):
+    from rclpy.lifecycle import LifecycleNode
+
+    server, _ = configured_server
+
+    assert not isinstance(server, LifecycleNode)
+    assert not hasattr(server, "trigger_configure")
+    # Everything the lifecycle activation used to create exists at once.
+    for service in (
+        "apply_configuration_transaction_service",
+        "sync_default_parameter_set_service",
+        "get_configuration_session_service",
+        "get_parameter_yaml_service",
+        "activate_pending_boot_parameters_service",
+    ):
+        assert getattr(server, service) is not None, service
+    assert server.reconcile_timer is not None
+    assert server._require_tuning_store().status()["runtime_profile"] == "sim"
+
+    published = []
+    server._heartbeat_publisher = SimpleNamespace(publish=published.append)
+    server.publish_heartbeat()
+    assert published and published[-1].frame_id == "sim"
+
+    # Initializing again changes nothing.
+    server.initialize()
+    assert server.initialized
+
+
+def test_the_server_refuses_to_start_without_a_loadable_schema(monkeypatch, tmp_path):
+    from iii_drone_configuration.configuration_server_node import (
+        ConfigurationServerInitializationError,
+    )
+
+    monkeypatch.setenv("III_DRONE_SCHEMA_FILE", str(tmp_path / "missing_manifest.yaml"))
+    monkeypatch.setenv("CONFIG_BASE_DIR", str(tmp_path))
+    monkeypatch.setenv("III_OPERATIONS_ROOT", str(tmp_path / ".iii/operations"))
+    monkeypatch.setenv("III_TUNING_STATE_ROOT", str(tmp_path / ".iii/tuning"))
+    monkeypatch.setenv("SIMULATION", "true")
+    write_bootstrap_parameter_file(tmp_path)
+
+    server = ConfigurationServer(
+        node_name="configuration_server_broken_test",
+        namespace="/configuration/configuration_server_broken_test",
+        initialize=False,
+    )
+    try:
+        with pytest.raises(ConfigurationServerInitializationError, match="sim"):
+            server.initialize()
+        assert not server.initialized
+        assert server.apply_configuration_transaction_service is None
+        assert server._heartbeat_publisher is None
+    finally:
+        server.begin_shutdown()
+        server.destroy_node()
+
+
+def test_a_stopping_server_finishes_the_write_in_progress_then_refuses_writes(
+    configured_server,
+):
+    import threading
+
+    server, _ = configured_server
+    # A write in progress holds the state lock from start to end.
+    in_write = threading.Event()
+    finish_write = threading.Event()
+
+    def write_in_progress():
+        with server._state_lock:
+            in_write.set()
+            finish_write.wait(timeout=5.0)
+
+    writer = threading.Thread(target=write_in_progress)
+    writer.start()
+    assert in_write.wait(timeout=5.0)
+
+    closed = []
+    closer = threading.Thread(target=lambda: closed.append(server.close_writes(timeout_sec=5.0)))
+    closer.start()
+    closer.join(timeout=0.3)
+    assert closer.is_alive(), "close_writes must wait for the write in progress"
+    assert not server._writes_closed
+
+    finish_write.set()
+    writer.join(timeout=5.0)
+    closer.join(timeout=5.0)
+    assert closed == [True] and server._writes_closed
+
+    revision = server._require_tuning_store().status()["revision"]
+    response, result = _apply(
+        server,
+        request_id="after-stop",
+        revision=revision,
+        edits=[{"node_id": "control", "name": "/control/gains/p", "value": 2.0}],
+    )
+    assert response.success is False and result is None
+    assert "stopping" in response.message
+    sync = server.sync_default_parameter_set_callback(
+        SimpleNamespace(request_json="{}"),
+        SimpleNamespace(success=False, message="", result_json=""),
+    )
+    assert sync.success is False and "stopping" in sync.message
+    assert server._require_tuning_store().status()["revision"] == revision
+    # Reads keep answering until the node is gone.
+    session = server.get_configuration_session_callback(
+        SimpleNamespace(), SimpleNamespace(success=False, message="", session_json="")
+    )
+    assert session.success
+
+
+# Every parameter of the test schema, one value of each type and kind.
+_STOPPED_STACK_EDITS = {
+    "/control/gains/p": 4.0,
+    "/control/gains/i": 0.5,
+    "/control/mode": "manual",
+    "/control/enabled": False,
+    "/control/immutable_name": "gamma",
+    "/perception/pl_mapper/weights": [0.5, 1.5, 2.5],
+    "/perception/pl_mapper/ids": [4, 5],
+}
+
+
+def test_an_apply_with_the_stack_stopped_persists_every_parameter_for_the_nodes_start(
+    configured_server, monkeypatch
+):
+    from iii_drone_configuration.tuning import BOOT_ONLY_MESSAGE, NOT_RUNNING_MESSAGE
+
+    server, _ = configured_server
+    assert set(_STOPPED_STACK_EDITS) == server.managed_keys
+    # The stack is stopped: no managed node runs, so none declares anything.
+    monkeypatch.setattr(server, "_get_node_fq_names", lambda: [server.get_fully_qualified_name()])
+    calls = []
+
+    def set_on_node(node, name, value):
+        calls.append((node, name, value))
+        # A running node refuses to change a constant (boot-only) value.
+        return (False, "constant") if name == "/control/immutable_name" else (True, "")
+
+    monkeypatch.setattr(server, "_call_set_parameter", set_on_node)
+
+    response, result = _apply(
+        server,
+        request_id="stack-stopped",
+        revision=0,
+        edits=[
+            {"node_id": "configuration", "name": name, "value": value}
+            for name, value in _STOPPED_STACK_EDITS.items()
+        ],
+    )
+
+    assert response.success, response.message
+    assert result["status"] == "committed" and result["revision"] == 1
+    messages = {item["name"]: item["message"] for item in result["results"]}
+    assert messages == {
+        name: BOOT_ONLY_MESSAGE if name == "/control/immutable_name" else NOT_RUNNING_MESSAGE
+        for name in _STOPPED_STACK_EDITS
+    }
+    assert calls == []  # nothing to set live
+    assert server._transaction_not_running == sorted(
+        name for name in _STOPPED_STACK_EDITS if name != "/control/immutable_name"
+    )
+    # Every value is in the active set, which each node reads when it starts.
+    assert _active_set_values(server) == pytest.approx(_STOPPED_STACK_EDITS)
+    assert server._pending_boot_values == {"/control/immutable_name": "gamma"}
+
+    # A node launched at III's next boot reads the active set at its
+    # declaration, announces itself, and already holds the server's values.
+    started = {
+        name: value
+        for name, value in _active_set_values(server).items()
+        if name.startswith("/control/")
+    }
+    monkeypatch.setattr(server, "_call_list_parameters", lambda node: list(started))
+    monkeypatch.setattr(
+        server,
+        "_call_get_parameters",
+        lambda node, names: {name: started[name] for name in names},
+    )
+    server.managed_node_notification_callback(SimpleNamespace(data="/control/node"))
+    record = server.node_registry["/control/node"]
+    assert record.values["/control/gains/p"] == 4.0
+    assert record.values["/control/mode"] == "manual"
+    # Every runtime-changeable value already agrees. The boot-only value is
+    # pending until the start is confirmed; the node keeps the new one.
+    assert [args[1] for args in calls] == ["/control/immutable_name"]
+    assert record.values["/control/immutable_name"] == "gamma"
+
+
+def test_a_snapshot_load_with_the_stack_stopped_is_persisted(configured_server, monkeypatch):
+    server, tmp_path = configured_server
+    monkeypatch.setattr(server, "_get_node_fq_names", lambda: [])
+    snapshot = _snapshot_path(tmp_path, "snapshots/stopped.yaml")
+    snapshot.parent.mkdir(parents=True, exist_ok=True)
+    snapshot.write_text(
+        yaml.safe_dump({"/**": {"ros__parameters": {"/control/gains/p": 3.25}}}),
+        encoding="utf-8",
+    )
+
+    loaded = server.load_parameters_callback(
+        SimpleNamespace(file="stopped.yaml", set_as_default=False),
+        SimpleNamespace(success=False, message=""),
+    )
+
+    assert loaded.success, loaded.message
+    # Held by the server, which sets it on each node when the node starts.
+    assert server.server_values["/control/gains/p"] == 3.25
+    assert server.current_parameter_file == "snapshots/stopped.yaml"
+
+
+def test_a_divergence_left_when_the_stack_stopped_is_reconciled_from_the_persisted_values(
+    configured_server, monkeypatch
+):
+    server, _ = configured_server
+    live = {"/node_a": {"/control/gains/p": 1.5, "/control/mode": "auto"}}
+    server.node_registry = {
+        node: ManagedNodeRecord(node, sorted(values), dict(values))
+        for node, values in live.items()
+    }
+
+    def set_value(node, name, value):
+        if name == "/control/mode":
+            return False, "mode rejected"
+        if name == "/control/gains/p" and value == 1.5:
+            return False, "rollback rejected"
+        live[node][name] = value
+        return True, ""
+
+    monkeypatch.setattr(server, "_call_set_parameter", set_value)
+    monkeypatch.setattr(
+        server,
+        "_call_get_parameters",
+        lambda node, names: {name: live[node][name] for name in names if node in live},
+    )
+    response, result = _apply(
+        server,
+        request_id="divergent-then-stopped",
+        revision=0,
+        edits=[
+            {"node_id": "control", "name": "/control/gains/p", "value": 2.25},
+            {"node_id": "control", "name": "/control/mode", "value": "manual"},
+        ],
+    )
+    assert result["status"] == "divergent"
+
+    # The stack stops: no node runs, so nothing live is left to set back.
+    server.node_registry = {}
+    live.clear()
+    server._retry_divergent_compensation()
+
+    status = server._require_tuning_store().status()
+    assert status["divergent"] is False
+    assert server.server_values["/control/gains/p"] == 1.5
+    assert _active_set_values(server).get("/control/gains/p", 1.5) == 1.5
+
+
+def _restart(monkeypatch, name):
+    from iii_drone_configuration import configuration_server_node
+
+    # The first server seeded the living tree. A second seed would reconcile
+    # the active set against the installed (production) contract and drop the
+    # test schema's parameters; production seeds against its own schema.
+    monkeypatch.setattr(configuration_server_node, "seed_runtime_configuration", lambda profile: None)
+    restarted = ConfigurationServer(
+        node_name=name, namespace="/configuration/configuration_server"
+    )
+    assert restarted.initialized
+    restarted.pending_node_notifications.clear()
+    return restarted
+
+
+def test_the_journal_stays_consistent_across_a_server_restart(configured_server, monkeypatch):
+    server, _ = configured_server
+    live = _live_graph(server, monkeypatch)
+    response, result = _apply(
+        server,
+        request_id="before-restart",
+        revision=0,
+        edits=[
+            {"node_id": "control", "name": "/control/gains/p", "value": 2.5},
+            {"node_id": "control", "name": "/control/immutable_name", "value": "beta"},
+        ],
+    )
+    assert response.success, response.message
+    before = server._require_tuning_store().status()
+    active_set = server.current_parameter_file
+    assert server.close_writes(timeout_sec=1.0)
+    server.begin_shutdown()
+
+    restarted = _restart(monkeypatch, "configuration_server_restarted")
+    try:
+        after = restarted._require_tuning_store().status()
+        for field in ("session_id", "revision", "wal_sequence", "wal_checksum", "pending_boot_values"):
+            assert after[field] == before[field], field
+        assert restarted.current_parameter_file == active_set
+        assert restarted.server_values["/control/gains/p"] == 2.5
+        # The boot-only value stays pending across the restart.
+        assert restarted._pending_boot_values == {"/control/immutable_name": "beta"}
+        journal = restarted._require_tuning_store().journal_batch(
+            session_id=after["session_id"], after_sequence=0, limit=100
+        )
+        assert [entry["kind"] for entry in journal["entries"]][-2:] == ["prepared", "committed"]
+
+        # The running nodes kept their values; the next batch continues the session.
+        restarted.node_registry = {
+            node: ManagedNodeRecord(node, sorted(values), dict(values))
+            for node, values in live.items()
+        }
+        monkeypatch.setattr(restarted, "_call_set_parameter", lambda node, n, v: (live[node].__setitem__(n, v) or True, ""))
+        monkeypatch.setattr(
+            restarted,
+            "_call_get_parameters",
+            lambda node, names: {n: live[node][n] for n in names},
+        )
+        later, later_result = _apply(
+            restarted,
+            request_id="after-restart",
+            revision=before["revision"],
+            edits=[{"node_id": "control", "name": "/control/gains/p", "value": 3.0}],
+        )
+        assert later.success, later.message
+        assert later_result["revision"] == before["revision"] + 1
+    finally:
+        restarted.begin_shutdown()
+        restarted.destroy_node()
+
+
+def test_a_batch_cut_off_before_its_commit_is_recovered_by_the_restarted_server(
+    configured_server, monkeypatch
+):
+    server, _ = configured_server
+    live = _live_graph(server, monkeypatch)
+
+    class Killed(BaseException):
+        """The process killed between the live apply and the journal commit."""
+
+    def killed(*args, **kwargs):
+        raise Killed()
+
+    monkeypatch.setattr(server._require_tuning_store(), "commit", killed)
+    with pytest.raises(Killed):
+        _apply(
+            server,
+            request_id="killed",
+            revision=0,
+            edits=[{"node_id": "control", "name": "/control/gains/p", "value": 2.5}],
+        )
+    server.begin_shutdown()
+
+    restarted = _restart(monkeypatch, "configuration_server_recovering")
+    try:
+        restarted.node_registry = {
+            node: ManagedNodeRecord(node, sorted(values), dict(values))
+            for node, values in live.items()
+        }
+        restarted._recover_prepared_transaction()
+        status = restarted._require_tuning_store().status()
+        assert status["divergent"] is False
+        assert status["revision"] == 1
+        assert status["last_result"]["status"] == "recovered-commit"
+        assert status["active_values"]["/control/gains/p"] == 2.5
+    finally:
+        restarted.begin_shutdown()
+        restarted.destroy_node()
+
+
+def test_a_node_restarted_in_its_process_is_set_to_the_values_applied_while_the_stack_was_stopped(
+    configured_server, monkeypatch
+):
+    # A stack stop/start keeps each node's process: the node declares the
+    # values it was launched with and announces itself at its configure; the
+    # server sets every runtime-changeable value applied in between.
+    server, _ = configured_server
+    monkeypatch.setattr(server, "_get_node_fq_names", lambda: [])
+    response, result = _apply(
+        server,
+        request_id="stopped-then-started",
+        revision=0,
+        edits=[
+            {"node_id": "control", "name": "/control/gains/p", "value": 4.0},
+            {"node_id": "control", "name": "/control/mode", "value": "manual"},
+        ],
+    )
+    assert response.success, response.message
+
+    node = {"/control/gains/p": 1.5, "/control/mode": "auto"}
+
+    def set_on_node(node_name, name, value):
+        node[name] = value
+        return True, ""
+
+    monkeypatch.setattr(server, "_call_list_parameters", lambda name: list(node))
+    monkeypatch.setattr(server, "_call_get_parameters", lambda name, names: {n: node[n] for n in names})
+    monkeypatch.setattr(server, "_call_set_parameter", set_on_node)
+    server.managed_node_notification_callback(SimpleNamespace(data="/control/node"))
+
+    assert node == {"/control/gains/p": 4.0, "/control/mode": "manual"}
+    assert server.node_registry["/control/node"].values == node

@@ -50,9 +50,14 @@ There are four layers:
    Implementation: `Configurator`
    Bridges the schema onto a node by declaring managed parameters, validating them, and creating `Configuration` views.
 
-4. Optional runtime coordination
+4. Runtime coordination
    Implementation: `configuration_server_node.py`
    Discovers managed nodes, synchronizes shared parameter values, and handles save/load of snapshots.
+   A plain ROS 2 node (not a lifecycle node), always on while III is booted: the system
+   daemon runs it as a boot-level entity, and a stack start waits for its readiness
+   heartbeat (`/configuration/configuration_server/heartbeat`). With the stack stopped it
+   persists values for the nodes to take when they start. See the workspace's
+   `docs/configuration-system.md`, section 5.1.
 
 ## Local-First Startup
 

@@ -390,6 +390,10 @@ if(BUILD_TESTING)
     TIMEOUT 120
     APPEND_ENV
       PYTHONPATH=${PROJECT_SOURCE_DIR}:${CMAKE_CURRENT_BINARY_DIR}:$ENV{PYTHONPATH}
+    ENV
+      # The server is a live node from its construction: keep it off the
+      # graph of a stack running on the same host.
+      ROS_DOMAIN_ID=222
   )
 
   ament_add_pytest_test(

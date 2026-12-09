@@ -34,6 +34,17 @@ NODE_IDENTITY = re.compile(
 PARAMETER = re.compile(r"^/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$")
 RESTART_KINDS = frozenset({"none", "node", "runtime"})
 
+# Per-parameter result messages of a committed batch. Clients (the Runtime
+# API's Apply summary) tell the three apart by these texts.
+LIVE_MESSAGE = "applied, read back, and persisted"
+NOT_RUNNING_MESSAGE = (
+    "persisted; no running node declares it, so its node takes it when it starts"
+)
+BOOT_ONLY_MESSAGE = (
+    "persisted; boot-only, so it takes effect when III restarts "
+    "(a node reads it only when its process starts: the parameter cold restart)"
+)
+
 
 class TuningError(RuntimeError):
     """A tuning contract, journal, concurrency, or recovery invariant failed."""
@@ -1143,10 +1154,14 @@ class TuningSessionStore:
         observed_values: Mapping[str, Any],
         persistence_reference: str,
         recovered: bool = False,
+        not_running: Sequence[str] = (),
     ) -> dict[str, Any]:
+        """Commit a prepared batch. ``not_running``: runtime-changeable names
+        no running node declared (persisted only; their result says so)."""
         current = self._load_current()
         if current is None:
             raise TuningError("tuning session disappeared before commit")
+        not_running = frozenset(not_running)
         state, _baseline = current
         if (
             state["session_id"] != plan.session_id
@@ -1167,9 +1182,11 @@ class TuningSessionStore:
                 "name": edit["name"],
                 "success": True,
                 "message": (
-                    "persisted for next cold restart"
+                    BOOT_ONLY_MESSAGE
                     if edit["restart_required"] != "none"
-                    else "applied, read back, and persisted"
+                    else NOT_RUNNING_MESSAGE
+                    if edit["name"] in not_running
+                    else LIVE_MESSAGE
                 ),
                 "applied_value": (
                     state["active_values"].get(edit["name"])

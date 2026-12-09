@@ -8,10 +8,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+import functools
 import hashlib
 import json
 import os
 from pathlib import Path
+import signal
+import sys
 from typing import Callable, Mapping, Optional, Sequence, TYPE_CHECKING
 
 import threading
@@ -20,13 +23,16 @@ import traceback
 import yaml
 
 import rclpy
-from rclpy.lifecycle import Node, State, TransitionCallbackReturn
+from rclpy.executors import MultiThreadedExecutor
+from rclpy.logging import get_logger
+from rclpy.node import Node
 from rclpy.service import Service
+from rclpy.signals import SignalHandlerOptions
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup, ReentrantCallbackGroup
 from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile
 
-from std_msgs.msg import String
+from std_msgs.msg import Header, String
 
 from rcl_interfaces.srv import GetParameters, ListParameters, SetParameters
 
@@ -53,6 +59,15 @@ from iii_drone_interfaces.srv import (
 # parameters: '<node>: <reason>' (transient local, so a late reader sees it).
 MANAGED_NODE_REFUSED_TOPIC = "/configuration/configuration_server/managed_node_refused"
 MANAGED_PARAMETER_NODES_ENV = "III_CONFIGURATION_MANAGED_PARAMETER_NODES"
+# Published once a second from the moment every service is up: the system
+# daemon's readiness heartbeat for this boot-level entity (its frame_id is the
+# runtime profile the server holds).
+HEARTBEAT_TOPIC = "/configuration/configuration_server/heartbeat"
+HEARTBEAT_PERIOD_SEC = 1.0
+# The answer to a write that arrives once the process is stopping.
+WRITES_CLOSED_MESSAGE = (
+    "the configuration server is stopping; nothing was written (retry once it runs again)"
+)
 
 from iii_drone_configuration.installed_contracts import (
     load_installed_contract,
@@ -73,6 +88,7 @@ from iii_drone_configuration.schema_utils import (
     save_parameter_file,
 )
 from iii_drone_configuration.tuning import (
+    NOT_RUNNING_MESSAGE,
     TransactionPlan,
     TuningError,
     TuningSessionStore,
@@ -129,6 +145,30 @@ def _restore_file(path: Path, content: Optional[bytes]) -> None:
     _fsync_directory(path.parent)
 
 
+def _write_service(callback):
+    """A service that writes: refused once the process is stopping.
+
+    The check runs under the state lock, which every write holds from start
+    to end, so a write is either refused before it touches anything or runs
+    to its end before the process stops (``close_writes``).
+    """
+
+    @functools.wraps(callback)
+    def wrapper(self, request, response):
+        with self._state_lock:
+            if self._writes_closed:
+                response.success = False
+                response.message = WRITES_CLOSED_MESSAGE
+                return response
+            return callback(self, request, response)
+
+    return wrapper
+
+
+class ConfigurationServerInitializationError(RuntimeError):
+    """The server could not load its profile's configuration at start."""
+
+
 ###############################################################################
 # Class
 ###############################################################################
@@ -149,7 +189,20 @@ class ConfigurationServer(Node):
         self,
         node_name: str = "configuration_server",
         namespace: str = "/configuration/configuration_server",
+        *,
+        initialize: bool = True,
     ):
+        """A plain (not lifecycle) node, always on while III is booted.
+
+        The system daemon runs it as a boot-level entity: started at ``iii
+        system boot``, restarted with a backoff when it exits, stopped at the
+        shutdown; ``iii system start``, ``stop`` and ``restart`` leave it
+        alone. It initializes here: the profile's living set and schema are
+        loaded, the tuning session (WAL) is opened and every service is
+        created; a failure raises ``ConfigurationServerInitializationError``
+        and the process exits for the daemon to restart it.
+        ``initialize=False`` is for tests that set the environment first.
+        """
         super().__init__(node_name=node_name, namespace=namespace)
 
         # Serialize public services and reconciliation. Several callbacks perform
@@ -193,6 +246,19 @@ class ConfigurationServer(Node):
         self._runtime_snapshot_file_name: Optional[str] = None
         self._pending_boot_values: dict[str, object] = {}
         self._tuning_store: Optional[TuningSessionStore] = None
+        # Runtime-changeable values of the current batch that no running node
+        # declares: persisted only, taken by their node when it starts.
+        self._transaction_not_running: list[str] = []
+        # Set while this thread runs a batch: a reconcile it starts itself
+        # (to find a node that just started) must not terminalize the
+        # batch's own prepared journal record as an interrupted one.
+        self._transaction_in_progress = False
+        # Set under the state lock once the process stops: writes are refused.
+        self._writes_closed = False
+        self.heartbeat_cb_group = MutuallyExclusiveCallbackGroup()
+        self._heartbeat_publisher = None
+        self.heartbeat_timer = None
+        self.initialized = False
 
         self.declare_parameters_service: Optional[Service] = None
         self.undeclare_parameters_service: Optional[Service] = None
@@ -239,6 +305,20 @@ class ConfigurationServer(Node):
                 "Serving III managed parameters only to the managed parameter nodes of the system "
                 f"specification: {', '.join(sorted(self.managed_parameter_nodes)) or '(none)'}"
             )
+        if initialize:
+            self.initialize()
+
+    def initialize(self) -> None:
+        """Load the profile's configuration and open every service (once)."""
+        if self.initialized:
+            return
+        self._load_configuration()
+        self._create_interfaces()
+        self.initialized = True
+        self.get_logger().info(
+            f"Configuration server ready for profile '{self._profile_name}': "
+            f"{len(self.managed_keys)} managed parameters, active set {self.current_parameter_file}."
+        )
 
     @staticmethod
     def normalize_fq_name(name: str) -> str:
@@ -379,14 +459,16 @@ class ConfigurationServer(Node):
             pass
         return str(parameter_file_path)
 
-    def on_configure(self, state: State) -> TransitionCallbackReturn:
-        ret = super().on_configure(state)
-        if ret != TransitionCallbackReturn.SUCCESS:
-            return ret
-
+    def _load_configuration(self) -> None:
+        """Load the schema and the profile's active living set; open the WAL."""
         try:
             from iii_drone_configuration._native import NativeConfiguratorCore
-
+        except ImportError as exc:
+            raise ConfigurationServerInitializationError(
+                "iii_drone_configuration native bindings are not available. Build the "
+                f"iii_drone_configuration package before using the configuration server: {exc}"
+            ) from exc
+        try:
             seed_runtime_configuration(self._profile_name)
 
             self.get_logger().info(f"Loading parameter schema: {self.schema_file_path}")
@@ -405,28 +487,18 @@ class ConfigurationServer(Node):
                 self._load_boot_parameter_file_if_available()
                 self._capture_boot_configuration()
                 self._initialize_tuning_store()
-            self.get_logger().info(
-                f"Configuration server loaded {len(self.managed_keys)} managed parameters."
-            )
-            return TransitionCallbackReturn.SUCCESS
-        except ImportError as exc:
-            self.get_logger().error(
-                "iii_drone_configuration native bindings are not available. "
-                "Build the iii_drone_configuration package before using the configuration server."
-            )
-            self.get_logger().error(str(exc))
         except Exception as exc:
-            self.get_logger().error(
-                f"Failed to configure configuration server with schema '{self.schema_file_path}': {exc}"
-            )
             self.get_logger().error(traceback.format_exc())
-        return TransitionCallbackReturn.ERROR
+            raise ConfigurationServerInitializationError(
+                f"Failed to load the configuration of profile '{self._profile_name}' with schema "
+                f"'{self.schema_file_path}': {exc}"
+            ) from exc
+        self.get_logger().info(
+            f"Configuration server loaded {len(self.managed_keys)} managed parameters."
+        )
 
-    def on_activate(self, state: State) -> TransitionCallbackReturn:
-        ret = super().on_activate(state)
-        if ret != TransitionCallbackReturn.SUCCESS:
-            return ret
-
+    def _create_interfaces(self) -> None:
+        """Every service, the reconcile timer and, last, the readiness heartbeat."""
         self.declare_parameters_service = self.create_service(
             DeclareParameters,
             "declare_parameters",
@@ -549,69 +621,46 @@ class ConfigurationServer(Node):
         self.reconcile_timer = self.create_timer(
             2.0, self.reconcile_nodes, callback_group=self.reconcile_cb_group
         )
-        return TransitionCallbackReturn.SUCCESS
+        # Ready: the daemon's readiness heartbeat starts only now.
+        self._heartbeat_publisher = self.create_publisher(Header, HEARTBEAT_TOPIC, 10)
+        self.heartbeat_timer = self.create_timer(
+            HEARTBEAT_PERIOD_SEC, self.publish_heartbeat, callback_group=self.heartbeat_cb_group
+        )
+        self.publish_heartbeat()
 
-    def on_deactivate(self, state: State) -> TransitionCallbackReturn:
-        ret = super().on_deactivate(state)
-        if ret != TransitionCallbackReturn.SUCCESS:
-            return ret
+    def publish_heartbeat(self) -> None:
+        if self._heartbeat_publisher is None or self._shutdown_requested.is_set():
+            return
+        message = Header()
+        message.stamp = self.get_clock().now().to_msg()
+        message.frame_id = self._profile_name
+        try:
+            self._heartbeat_publisher.publish(message)
+        except Exception:
+            pass
 
-        for service_name in (
-            "declare_parameters_service",
-            "undeclare_parameters_service",
-            "get_parameter_yaml_service",
-            "get_declared_parameters_service",
-            "save_parameters_service",
-            "get_parameter_files_service",
-            "load_parameters_service",
-            "set_parameter_from_gc_service",
-            "apply_configuration_transaction_service",
-            "sync_default_parameter_set_service",
-            "get_configuration_session_service",
-            "get_configuration_journal_service",
-            "get_parameter_file_service",
-            "set_boot_parameter_service",
-            "get_pending_boot_parameters_service",
-            "activate_pending_boot_parameters_service",
-            "get_current_parameter_file_service",
-            "set_current_parameter_file_as_default_service",
-        ):
-            service = getattr(self, service_name)
-            if service is not None:
-                service.destroy()
-                setattr(self, service_name, None)
+    def close_writes(self, timeout_sec: float = 15.0) -> bool:
+        """Refuse every further write once the write in progress has ended.
 
-        if self.managed_node_notification_subscription is not None:
-            self.destroy_subscription(self.managed_node_notification_subscription)
-            self.managed_node_notification_subscription = None
+        Every write holds the state lock from start to end, so taking it here
+        waits for a batch Apply or sync in progress (its journal commit or
+        compensation included) instead of cutting it off. The caller keeps
+        spinning meanwhile, so the batch's node calls are still answered.
+        Returns whether the lock was taken in time; when not, the WAL's
+        prepared record is recovered at the next start.
+        """
+        if not self._state_lock.acquire(timeout=timeout_sec):
+            self.get_logger().warning(
+                f"Configuration server: a write was still in progress after {timeout_sec:.1f} s "
+                "at shutdown; its prepared journal record is recovered at the next start"
+            )
+            return False
+        try:
+            self._writes_closed = True
+        finally:
+            self._state_lock.release()
+        return True
 
-        if self.reconcile_timer is not None:
-            self.destroy_timer(self.reconcile_timer)
-            self.reconcile_timer = None
-
-        return TransitionCallbackReturn.SUCCESS
-
-    def on_cleanup(self, state: State) -> TransitionCallbackReturn:
-        ret = super().on_cleanup(state)
-        if ret != TransitionCallbackReturn.SUCCESS:
-            return ret
-        self._release_parameter_clients()
-        self.native_core = None
-        self.parameter_handler = None
-        with self._state_lock:
-            self.managed_keys.clear()
-            self.server_values.clear()
-            self.node_registry.clear()
-            self.pending_node_notifications.clear()
-            self._default_parameter_file_path = None
-            self._boot_server_values.clear()
-            self._boot_current_parameter_file = ""
-            self._boot_default_parameter_file_path = None
-            self._boot_default_snapshot_file_name = ""
-            self._runtime_snapshot_file_name = None
-            self._pending_boot_values.clear()
-            self._tuning_store = None
-        return TransitionCallbackReturn.SUCCESS
 
     def managed_node_notification_callback(self, msg: String) -> None:
         with self._state_lock:
@@ -635,9 +684,9 @@ class ConfigurationServer(Node):
         node must not be destroyed underneath it.
         """
         self._shutdown_requested.set()
-        timer = getattr(self, "reconcile_timer", None)
-        if timer is not None:
-            timer.cancel()
+        for timer in (getattr(self, "reconcile_timer", None), getattr(self, "heartbeat_timer", None)):
+            if timer is not None:
+                timer.cancel()
         if self._reconcile_lock.acquire(timeout=timeout_sec):
             self._reconcile_lock.release()
         else:
@@ -833,12 +882,10 @@ class ConfigurationServer(Node):
                     # with live updates so this pass cannot restore its stale
                     # initial snapshot over the newly accepted value.
                     with self._state_lock:
-                        # Lifecycle cleanup can destroy the timer while a
-                        # reconciliation callback is already waiting on a
-                        # managed-node service.  In that case cleanup clears
-                        # both the handler and authoritative values before this
-                        # callback resumes.  Treat the pass as cancelled rather
-                        # than indexing cleared state and crashing the node.
+                        # Should the authority be cleared while this pass
+                        # waits on a managed-node service (a stopping
+                        # process), treat the pass as cancelled rather than
+                        # indexing cleared state and crashing the node.
                         if (
                             self.parameter_handler is None
                             or parameter_name not in self.server_values
@@ -897,7 +944,7 @@ class ConfigurationServer(Node):
                 self._release_parameter_clients(discovered_fq_names)
         finally:
             self._reconcile_lock.release()
-        if full_graph_scan:
+        if full_graph_scan and not self._transaction_in_progress:
             self._recover_prepared_transaction()
             self._retry_divergent_compensation()
 
@@ -965,10 +1012,9 @@ class ConfigurationServer(Node):
                     if self._restart_semantics(name) != "none":
                         continue
                     target_nodes = self._group_nodes_for_parameter(name)
-                    if not target_nodes:
-                        raise TuningError(
-                            f"no fresh managed node declares divergent parameter: {name}"
-                        )
+                    # No running node declares it (the stack is stopped):
+                    # nothing live to set back; the persisted value below is
+                    # what its node takes when it starts.
                     for node in target_nodes:
                         success, message = self._call_set_parameter(
                             node, name, active_values[name]
@@ -1060,6 +1106,7 @@ class ConfigurationServer(Node):
         require_targets: bool = True,
         allow_constant_override: bool = False,
         validation_values: Optional[Mapping[str, object]] = None,
+        targets_out: Optional[list[str]] = None,
     ) -> tuple[bool, str]:
         """Set one parameter on every running node that declares it.
 
@@ -1067,7 +1114,11 @@ class ConfigurationServer(Node):
         in. A batch passes the values it ends with, so constraints between
         parameters it changes together are not judged halfway through; it
         then sets the parameter handler's values together once all steps are
-        done.
+        done. With no node known to declare it, a node that has just
+        announced itself is reconciled first; ``require_targets=False`` then
+        accepts the value for the server alone (persisted by the caller; the
+        server sets it on the node when the node starts and announces
+        itself). ``targets_out`` receives the nodes the value was set on.
         """
 
         with self._state_lock:
@@ -1098,7 +1149,9 @@ class ConfigurationServer(Node):
                 for node_fq_name in self._group_nodes_for_parameter(parameter_name)
                 if node_fq_name in self.node_registry
             ]
-            if require_targets and not target_nodes:
+            # A node that has just announced itself is reconciled first. Only
+            # a value that must be live scans the whole graph for one.
+            if not target_nodes and (require_targets or self.pending_node_notifications):
                 self.reconcile_nodes()
                 target_nodes = [
                     node_fq_name
@@ -1107,6 +1160,8 @@ class ConfigurationServer(Node):
                 ]
             if require_targets and not target_nodes:
                 return False, f"No running nodes currently declare '{parameter_name}'"
+            if targets_out is not None:
+                targets_out[:] = target_nodes
 
             previous_values = {
                 node_fq_name: self.node_registry[node_fq_name].values.get(
@@ -1560,18 +1615,43 @@ class ConfigurationServer(Node):
         *,
         persist: Optional[Callable[[], object]] = None,
         restore: Optional[Callable[[], object]] = None,
-        require_live_targets: bool = True,
+        require_live_targets: bool = False,
     ) -> dict[str, object]:
         """Prepare, apply, persist and commit one durable batch.
 
         ``persist`` writes the accepted values to disk; by default a runtime
         snapshot that becomes the active set (GUI Apply). ``restore`` undoes
         a custom ``persist`` when the batch is compensated.
-        ``require_live_targets=False`` accepts a runtime-changeable value no
-        running node declares: it is persisted, and the node takes it from
-        the server when it starts.
+
+        A runtime-changeable value no running node declares (the stack is
+        stopped, or its node is not running) is accepted: it is persisted in
+        the active set, which the node reads when it starts, and the server
+        holds it for the node's reconciliation. Its result says so
+        (``tuning.NOT_RUNNING_MESSAGE``); the names are kept in
+        ``_transaction_not_running``. ``require_live_targets=True`` refuses
+        such a value instead.
         """
 
+        self._transaction_not_running = []
+        self._transaction_in_progress = True
+        try:
+            return self._run_configuration_transaction(
+                document,
+                persist=persist,
+                restore=restore,
+                require_live_targets=require_live_targets,
+            )
+        finally:
+            self._transaction_in_progress = False
+
+    def _run_configuration_transaction(
+        self,
+        document: Mapping[str, object],
+        *,
+        persist: Optional[Callable[[], object]],
+        restore: Optional[Callable[[], object]],
+        require_live_targets: bool,
+    ) -> dict[str, object]:
         store = self._require_tuning_store()
         request_edits = self._prepare_transaction_edits(document["edits"])
         current_status = store.status()
@@ -1599,6 +1679,7 @@ class ConfigurationServer(Node):
             return plan_or_result
         plan = plan_or_result
         updated_live_names: list[str] = []
+        not_running: list[str] = []
         commit_started = False
         # The batch is validated as a whole by prepare(); each live step is
         # checked against the values the batch ends with.
@@ -1617,15 +1698,19 @@ class ConfigurationServer(Node):
                     else:
                         self._pending_boot_values.pop(name, None)
                     continue
+                targets: list[str] = []
                 success, message = self._apply_shared_parameter_update(
                     name,
                     edit["value"],
                     require_targets=require_live_targets,
                     validation_values=final_values,
+                    targets_out=targets,
                 )
                 if not success:
                     raise TuningError(message)
                 updated_live_names.append(name)
+                if not targets:
+                    not_running.append(name)
             if updated_live_names:
                 self.parameter_handler.set_params(
                     {name: self.server_values[name] for name in updated_live_names}
@@ -1637,7 +1722,9 @@ class ConfigurationServer(Node):
                 plan,
                 observed_values=observations,
                 persistence_reference=self.current_parameter_file,
+                not_running=not_running,
             )
+            self._transaction_not_running = sorted(not_running)
             return result
         except Exception as exc:
             # If a commit WAL record reached disk but its state replacement was
@@ -1669,6 +1756,7 @@ class ConfigurationServer(Node):
                 compensation_succeeded=compensated,
             )
 
+    @_write_service
     def apply_configuration_transaction_callback(self, request, response):
         with self._state_lock:
             try:
@@ -1750,7 +1838,7 @@ class ConfigurationServer(Node):
 
         The values go through the durable batch Apply: runtime-changeable
         values are set on the running nodes and read back, boot-only values
-        are persisted and stay pending until their node starts again. Instead
+        are persisted and stay pending until III restarts. Instead
         of a runtime snapshot, the accepted values are written into
         ``tracked/default.yaml``, which becomes the active set. The default it
         replaces is first copied to ``snapshots/pre_sync_<UTC>.yaml``. When
@@ -1814,11 +1902,6 @@ class ConfigurationServer(Node):
                 return rejected(f"not a managed parameter: {name}")
             restart[name] = self._restart_semantics(name)
             edits.append({"node_id": "configuration", "name": name, "value": edit["value"]})
-        not_running = sorted(
-            name
-            for name, kind in restart.items()
-            if kind == "none" and not self._group_nodes_for_parameter(name)
-        )
 
         if document["sections"] is not None:
             sections = dict(document["sections"])
@@ -1902,6 +1985,12 @@ class ConfigurationServer(Node):
             raise
         durable = store.status()
         ok = bool(transaction.get("ok"))
+        # Runtime-changeable values no running node declared: persisted only.
+        not_running = list(self._transaction_not_running) if ok else sorted(
+            name
+            for name, kind in restart.items()
+            if kind == "none" and not self._group_nodes_for_parameter(name)
+        )
         unchanged = (
             _file_bytes(default_path) == previous_default
             and _file_bytes(selector_path) == previous_selector
@@ -1939,6 +2028,7 @@ class ConfigurationServer(Node):
         except FileNotFoundError:
             pass
 
+    @_write_service
     def sync_default_parameter_set_callback(self, request, response):
         with self._state_lock:
             try:
@@ -2069,6 +2159,7 @@ class ConfigurationServer(Node):
         response.declared_parameters_yaml = self._serialize_declared_parameters()
         return response
 
+    @_write_service
     def save_parameters_callback(self, request, response):
         with self._state_lock:
             file_name = request.file or datetime.now().strftime(
@@ -2115,6 +2206,7 @@ class ConfigurationServer(Node):
         )
         return response
 
+    @_write_service
     def load_parameters_callback(self, request, response):
         with self._state_lock:
             try:
@@ -2218,6 +2310,7 @@ class ConfigurationServer(Node):
             )
             return response
 
+    @_write_service
     def set_parameter_from_gc_callback(self, request, response):
         with self._state_lock:
             if self.parameter_handler is None or self.native_core is None:
@@ -2252,12 +2345,15 @@ class ConfigurationServer(Node):
                     if self.current_parameter_file == self._boot_current_parameter_file
                     else f"Runtime parameter snapshot updated: {self.current_parameter_file}"
                 )
+                if request.parameter_name in self._transaction_not_running:
+                    response.message += f"; {NOT_RUNNING_MESSAGE}"
             else:
                 response.message = str(
                     result.get("reason") or "parameter update rejected"
                 )
             return response
 
+    @_write_service
     def set_boot_parameter_callback(self, request, response):
         with self._state_lock:
             if self.parameter_handler is None or self.native_core is None:
@@ -2301,6 +2397,7 @@ class ConfigurationServer(Node):
             response.persisted_parameter_file = self.current_parameter_file
             return response
 
+    @_write_service
     def activate_pending_boot_parameters_callback(self, request, response):
         del request
         with self._state_lock:
@@ -2383,6 +2480,7 @@ class ConfigurationServer(Node):
             response.default_parameter_file = self._default_snapshot_file_name()
             return response
 
+    @_write_service
     def set_current_parameter_file_as_default_callback(self, request, response):
         with self._state_lock:
             if not self.current_parameter_file:
@@ -2410,25 +2508,71 @@ class ConfigurationServer(Node):
             return response
 
 
-def main(args=None):
-    rclpy.init(args=args)
-    node = ConfigurationServer()
-    executor = rclpy.executors.MultiThreadedExecutor(num_threads=4)
-    executor.add_node(node)
+# How long a stop waits for a write in progress before the process ends; the
+# daemon's stop timeout for this service is longer (system_spec).
+STOP_WRITE_DRAIN_TIMEOUT_SEC = 15.0
 
+
+def main(args=None) -> int:
+    """Run the server until SIGTERM or SIGINT; 1 when it cannot initialize.
+
+    A boot-level entity of the system daemon: the daemon stops it with
+    SIGTERM at the shutdown and restarts it with a backoff when it exits.
+    rclpy's own signal handling is off: on a signal the executor keeps
+    spinning while the write in progress (a batch Apply or sync, holding the
+    state lock) runs to its end, then every further write is refused and the
+    node is torn down. Each journal record is written atomically, so even a
+    hard kill leaves a consistent WAL whose prepared record is recovered at
+    the next start.
+    """
+    rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.NO)
+    stop_requested = threading.Event()
+
+    def request_stop(signum, _frame) -> None:
+        stop_requested.set()
+
+    for signum in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(signum, request_stop)
+
+    try:
+        node = ConfigurationServer()
+    except Exception as exc:
+        get_logger("configuration_server").error(
+            f"Configuration server could not start: {exc}"
+        )
+        if rclpy.ok():
+            rclpy.shutdown()
+        return 1
+
+    executor = MultiThreadedExecutor(num_threads=4)
+    executor.add_node(node)
+    closer: Optional[threading.Thread] = None
     try:
         while rclpy.ok():
             executor.spin_once(timeout_sec=0.1)
+            if stop_requested.is_set():
+                if closer is None:
+                    node.get_logger().info(
+                        "Configuration server stopping: finishing the write in progress, refusing new ones."
+                    )
+                    closer = threading.Thread(
+                        target=node.close_writes,
+                        kwargs={"timeout_sec": STOP_WRITE_DRAIN_TIMEOUT_SEC},
+                        daemon=True,
+                    )
+                    closer.start()
+                elif not closer.is_alive():
+                    break
+                continue
             time.sleep(0.02)
-    except KeyboardInterrupt:
-        node.get_logger().info("Configuration server received shutdown signal.")
     finally:
         node.begin_shutdown()
         executor.shutdown()
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
