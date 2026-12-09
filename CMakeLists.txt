@@ -443,6 +443,16 @@ if(BUILD_TESTING)
       PYTHONPATH=${PROJECT_SOURCE_DIR}:${CMAKE_CURRENT_BINARY_DIR}:$ENV{PYTHONPATH}
   )
 
+  # Managed-parameter use in code against the schema, the tracked defaults and
+  # the system specification's managed nodes (same workspace scan).
+  ament_add_pytest_test(
+    test_python_parameter_schema_consistency
+    "${PROJECT_SOURCE_DIR}/test/test_parameter_schema_consistency.py"
+    TIMEOUT 180
+    APPEND_ENV
+      PYTHONPATH=${PROJECT_SOURCE_DIR}:${CMAKE_CURRENT_BINARY_DIR}:$ENV{PYTHONPATH}
+  )
+
   ament_add_pytest_test(
     test_python_cable_takeoff_pose_contract
     "${PROJECT_SOURCE_DIR}/test/test_cable_takeoff_pose_contract.py"

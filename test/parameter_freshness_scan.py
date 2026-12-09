@@ -146,6 +146,7 @@ COMMON_FUNCTION_NAMES = {
 class SchemaParameter:
     name: str
     constant: bool
+    type: str = ""
 
 
 @dataclass
@@ -207,7 +208,7 @@ def load_schema(schema_file: Path) -> Dict[str, SchemaParameter]:
 
     def walk(node, prefix):
         if isinstance(node, dict) and "type" in node and "value" in node and not isinstance(node["type"], dict):
-            parameters[prefix] = SchemaParameter(prefix, bool(node.get("constant", False)))
+            parameters[prefix] = SchemaParameter(prefix, bool(node.get("constant", False)), str(node["type"]))
             return
         if isinstance(node, dict):
             for key, value in node.items():
@@ -1990,6 +1991,580 @@ def scan_workspace(workspace: Path, schema_file: Path, packages: Optional[List[P
 
 
 ###############################################################################
+# Declaration and read inventory (schema consistency)
+###############################################################################
+#
+# The schema-consistency test (test_parameter_schema_consistency.py) needs every
+# managed-parameter USE in code, not only the stored reads: each declaration
+# (DeclareParameter/declare_parameter, DeclareParameters, ConfigurationEntry /
+# configuration_entry_t views, entries added to an entry vector, brace pairs in
+# a CreateConfiguration list, declaring helper wrappers) with its name and type,
+# and each read (GetParameter(s), a managed get_parameter, read wrappers) with
+# its name, whether or not the schema knows it. Names are resolved with the
+# freshness scanner's resolver (literals, constants, concatenations, f-strings,
+# name builders) and, in addition, range-for / for loops over literal lists are
+# expanded. A part that cannot be resolved stays a wildcard; a name with no
+# resolvable part is "?<expression>". Neither is ever passed silently: the test
+# reports both as unresolved unless they are on its dynamic-name list.
+
+CPP_PARAMETER_TYPES = {
+    "PARAMETER_BOOL": "bool",
+    "PARAMETER_INTEGER": "int",
+    "PARAMETER_DOUBLE": "float",
+    "PARAMETER_STRING": "string",
+    "PARAMETER_BYTE_ARRAY": "byte_array",
+    "PARAMETER_BOOL_ARRAY": "bool_array",
+    "PARAMETER_INTEGER_ARRAY": "int_array",
+    "PARAMETER_DOUBLE_ARRAY": "float_array",
+    "PARAMETER_STRING_ARRAY": "string_array",
+}
+PY_PARAMETER_TYPES = {name[len("PARAMETER_"):]: value for name, value in CPP_PARAMETER_TYPES.items()}
+
+CPP_ENTRY_TYPES = ("ConfigurationEntry", "configuration_entry_t")
+PY_CONFIG_RECEIVER_RE = re.compile(r"config", flags=re.I)
+
+
+@dataclass
+class ParameterUse:
+    """One declaration or read of a managed parameter in code."""
+
+    package: str
+    path: str  # relative to the workspace
+    line: int
+    kind: str  # "declare" (declares it on the node), "view" (a Configuration view entry), "read"
+    expression: str  # the name expression as written
+    names: List[str]  # resolved names; a "*" marks an unresolved part, "?expr" an unresolved name
+    type: Optional[str] = None  # schema type spelling of the declared type (declare/view)
+    type_expression: str = ""
+
+    @property
+    def resolved(self) -> bool:
+        return bool(self.names) and all("*" not in n and not n.startswith("?") for n in self.names)
+
+    def as_dict(self) -> dict:
+        return {
+            "package": self.package,
+            "path": self.path,
+            "line": self.line,
+            "kind": self.kind,
+            "expression": self.expression,
+            "names": list(self.names),
+            "type": self.type,
+            "resolved": self.resolved,
+        }
+
+
+@dataclass
+class Inventory:
+    uses: List[ParameterUse] = field(default_factory=list)
+    markers: List[Marker] = field(default_factory=list)
+    files_scanned: int = 0
+
+    def of_kind(self, *kinds: str) -> List[ParameterUse]:
+        return [use for use in self.uses if use.kind in kinds]
+
+
+def _product(choices: List[List[str]]) -> List[List[str]]:
+    out: List[List[str]] = [[]]
+    for options in choices:
+        out = [prefix + [option] for prefix in out for option in options]
+    return out
+
+
+class CppInventory:
+    """Declarations and reads of one package's C++ sources."""
+
+    def __init__(self, analyzer: CppPackageAnalyzer):
+        self.analyzer = analyzer
+        self.package = analyzer.package
+        self.uses: List[ParameterUse] = []
+        self.entry_types: Set[str] = set(CPP_ENTRY_TYPES)
+        # name -> (name argument index, name template, type argument index or None, fixed type expression)
+        self.declare_wrappers: Dict[str, Tuple[int, List[Optional[str]], Optional[int], str]] = {}
+
+    # -- Helpers ---------------------------------------------------------------
+
+    def _args(self, src: CppSource, open_paren: int) -> Tuple[List[str], List[int], int]:
+        """Top-level arguments of the call whose '(' is at open_paren, with start offsets."""
+        close = _match_forward(src.masked, open_paren, "(", ")")
+        return self._split_with_offsets(src, open_paren + 1, close) + (close,)
+
+    def _split_with_offsets(self, src: CppSource, start: int, stop: int) -> Tuple[List[str], List[int]]:
+        args, offsets = [], []
+        depth = 0
+        seg = start
+        for index in range(start, stop):
+            ch = src.masked[index]
+            if ch in "([{":
+                depth += 1
+            elif ch in ")]}":
+                depth -= 1
+            elif ch == "," and depth == 0:
+                args.append(src.code[seg:index])
+                offsets.append(seg)
+                seg = index + 1
+        if src.code[seg:stop].strip():
+            args.append(src.code[seg:stop])
+            offsets.append(seg)
+        return args, offsets
+
+    def _literal_list(self, src: CppSource, brace: int) -> Optional[List[str]]:
+        """The string literals of the braced list at brace, if it holds nothing else."""
+        close = _match_forward(src.masked, brace, "{", "}")
+        body = src.masked[brace + 1:close]
+        if re.sub(r'"[^"\n]*"', "", body).replace(",", "").strip():
+            return None
+        values = [value for offset, (_, value) in sorted(src.literals.items()) if brace < offset < close]
+        return values or None
+
+    def _loop_values(self, src: CppSource, pos: int, ident: str) -> Optional[List[str]]:
+        """Values of a range-for variable over a literal string list, if ident is one."""
+        fn = self.analyzer._innermost_callable(self.analyzer.parsers[src.rel], pos)
+        lower = fn.body[0] if fn is not None else 0
+        while fn is not None and fn.parent is not None:
+            fn = fn.parent
+            lower = fn.body[0]
+        head = src.masked[lower:pos]
+        loops = list(re.finditer(
+            r"\bfor\s*\(\s*(?:const\s+)?(?:auto|std::string(?:_view)?|const\s+char\s*\*|char\s+const\s*\*)\s*&{0,2}\s*"
+            + re.escape(ident) + r"\s*:\s*",
+            head,
+        ))
+        if not loops:
+            return None
+        after = lower + loops[-1].end()
+        header_close = _match_forward(src.masked, lower + loops[-1].start() + head[loops[-1].start():].index("("), "(", ")")
+        rest = src.masked[after:header_close]
+        container = re.fullmatch(r"\s*([A-Za-z_]\w*)\s*", rest)
+        if container is None:
+            brace = rest.find("{")  # for (auto x : std::vector<std::string>{"a", "b"})
+            return self._literal_list(src, after + brace) if brace >= 0 else None
+        for scope_start in (lower, 0):
+            text = src.masked[scope_start:pos]
+            decls = list(re.finditer(r"(?<![\w.>])" + re.escape(container.group(1)) + r"\s*(?:=\s*)?\{", text))
+            if decls:
+                return self._literal_list(src, scope_start + decls[-1].end() - 1)
+        return None
+
+    def resolve(self, src: CppSource, pos: int, expr: str, slot_params: Sequence[str] = ()) -> Tuple[List[str], bool]:
+        """Names an expression can produce; True when it contains a wrapper slot."""
+        a = self.analyzer
+        parts = a._resolve_parts(src, expr, slot_params)
+        if parts is not None and any(part == "\0" for part in parts):
+            return [], True
+        if parts is not None and None in parts:
+            pieces = [piece.strip() for piece in a._split_top(expr.strip(), "+")]
+            bindings: Dict[str, List[List[str]]] = {}
+            for piece in pieces:
+                if re.fullmatch(r"[A-Za-z_]\w*", piece) and piece not in a.constants:
+                    values = self._loop_values(src, pos, piece)
+                    if values:
+                        bindings[piece] = [[v] for v in values]
+            if bindings:
+                keys = sorted(bindings)
+                names = []
+                for combination in _product([bindings[k] for k in keys]):
+                    bound = dict(zip(keys, combination))
+                    resolved = a._resolve_parts(src, expr, slot_params, bound)
+                    names.append(_wildcard_join(resolved or [None]) or f"?{expr.strip()}")
+                return sorted(set(names)), False
+        name = _wildcard_join(parts or [None])
+        return [name or f"?{' '.join(expr.split())}"], False
+
+    def type_of(self, src: CppSource, pos: int, expr: str) -> Optional[str]:
+        m = re.search(r"\b(PARAMETER_[A-Z_]+)\b", expr)
+        if m:
+            return CPP_PARAMETER_TYPES.get(m.group(1))
+        ident = re.fullmatch(r"\s*(?:[\w]+::)*([A-Za-z_]\w*)\s*", expr)
+        if not ident:
+            return None
+        name = ident.group(1)
+        hits = list(re.finditer(
+            r"(?<![\w.>])" + re.escape(name) + r"\s*=\s*[\w:\s]*?\b(PARAMETER_[A-Z_]+)\b", src.masked[:pos]
+        ))
+        if hits:
+            return CPP_PARAMETER_TYPES.get(hits[-1].group(1))
+        return None
+
+    def _add(self, src, pos, kind, expr, type_expr, slot_params=()) -> bool:
+        names, slot = self.resolve(src, pos, expr, slot_params)
+        if slot:
+            return False
+        type_ = self.type_of(src, pos, type_expr) if type_expr is not None else None
+        self.uses.append(ParameterUse(
+            self.package, src.rel, _line_of(src.text, pos), kind, " ".join(expr.split()), names, type_,
+            " ".join((type_expr or "").split()),
+        ))
+        return True
+
+    # -- Collection --------------------------------------------------------------
+
+    def collect(self) -> None:
+        a = self.analyzer
+        for src in a.sources:
+            for mm in re.finditer(r"\busing\s+([A-Za-z_]\w*)\s*=\s*(?:[\w]+::)*configuration_entry_t\s*;", src.masked):
+                self.entry_types.add(mm.group(1))
+        # Declaring wrappers first: a function whose DeclareParameter name is its own parameter.
+        for src in a.sources:
+            parser = a.parsers[src.rel]
+            for mm in re.finditer(r"\bDeclareParameter\s*\(", src.masked):
+                fn = a._innermost_callable(parser, mm.start())
+                if fn is None or not fn.name or fn.is_lambda:
+                    continue
+                args, _, _ = self._args(src, mm.end() - 1)
+                if len(args) != 2:
+                    continue
+                parts = a._resolve_parts(src, args[0], fn.params)
+                if parts is None or "\0" not in parts:
+                    continue
+                slot = a._slot_param(args[0], fn.params)
+                type_slot = a._slot_param(args[1], fn.params)
+                self.declare_wrappers[fn.name] = (
+                    fn.params.index(slot), parts,
+                    fn.params.index(type_slot) if type_slot is not None else None, args[1],
+                )
+        for src in a.sources:
+            self._collect_file(src)
+
+    def _collect_file(self, src: CppSource) -> None:
+        a = self.analyzer
+        parser = a.parsers[src.rel]
+        m = src.masked
+
+        def params_at(pos):
+            fn = a._innermost_callable(parser, pos)
+            return fn.params if fn is not None and fn.name in self.declare_wrappers else ()
+
+        for mm in re.finditer(r"\bDeclareParameter\s*\(", m):
+            args, offsets, _ = self._args(src, mm.end() - 1)
+            if len(args) != 2 or self._is_definition(src, mm.start()):
+                continue
+            self._add(src, offsets[0], "declare", args[0], args[1], params_at(mm.start()))
+        for mm in re.finditer(r"\bDeclareParameters\s*\(", m):
+            args, offsets, _ = self._args(src, mm.end() - 1)
+            if len(args) != 2 or self._is_definition(src, mm.start()):
+                continue
+            names = self._brace_items(src, offsets[0], args[0])
+            types = self._brace_items(src, offsets[1], args[1])
+            if names is None or types is None or len(names) != len(types):
+                self._add(src, offsets[0], "declare", args[0], None)
+                continue
+            for (name_expr, name_pos), (type_expr, _) in zip(names, types):
+                self._add(src, name_pos, "declare", name_expr, type_expr)
+        for name, (index, template, type_index, type_expr) in self.declare_wrappers.items():
+            for mm in re.finditer(r"(?<![\w.>:])" + re.escape(name) + r"\s*\(", m):
+                fn = a._innermost_callable(parser, mm.start())
+                if fn is not None and fn.name == name or self._is_definition(src, mm.start()):
+                    continue
+                args, offsets, _ = self._args(src, mm.end() - 1)
+                if index >= len(args):
+                    continue
+                arg_names, _ = self.resolve(src, offsets[index], args[index])
+                names = []
+                for arg_name in arg_names:
+                    parts = [arg_name if part == "\0" else part for part in template]
+                    names.append(_wildcard_join(parts) or f"?{args[index].strip()}")
+                type_text = args[type_index] if type_index is not None and type_index < len(args) else type_expr
+                self.uses.append(ParameterUse(
+                    self.package, src.rel, _line_of(src.text, mm.start()), "declare",
+                    " ".join(args[index].split()), names, self.type_of(src, offsets[index], type_text),
+                    " ".join(type_text.split()),
+                ))
+        # Configuration view entries.
+        ctor = r"(?<![\w.>])(?:[\w]+::)*(" + "|".join(re.escape(t) for t in sorted(self.entry_types)) + r")\s*\("
+        for mm in re.finditer(ctor, m):
+            args, offsets, _ = self._args(src, mm.end() - 1)
+            if len(args) != 2:
+                continue
+            self._add(src, offsets[0], "view", args[0], args[1])
+        vectors = set()
+        vector_re = r"std::vector\s*<\s*(?:[\w]+::)*(?:" + "|".join(re.escape(t) for t in sorted(self.entry_types)) + r")\s*>\s*&?\s*([A-Za-z_]\w*)"
+        for mm in re.finditer(vector_re, m):
+            vectors.add(mm.group(1))
+        for vector in sorted(vectors):
+            for mm in re.finditer(r"(?<![\w.>])" + re.escape(vector) + r"\s*\.\s*emplace_back\s*\(", m):
+                args, offsets, _ = self._args(src, mm.end() - 1)
+                if len(args) == 2:
+                    self._add(src, offsets[0], "view", args[0], args[1])
+            # vector = { {name, type}, ... } or vector{...}
+            for mm in re.finditer(r"(?<![\w.>])" + re.escape(vector) + r"\s*(?:=\s*)?\{", m):
+                brace = mm.end() - 1
+                close = _match_forward(m, brace, "{", "}")
+                for item, item_pos in self._brace_items(src, brace, src.code[brace:close + 1]) or []:
+                    self._brace_entry(src, item, item_pos)
+        for mm in re.finditer(r"\bCreateConfiguration\s*\(", m):
+            args, offsets, _ = self._args(src, mm.end() - 1)
+            if len(args) != 2 or self._is_definition(src, mm.start()):
+                continue
+            for item, item_pos in self._brace_items(src, offsets[1], args[1]) or []:
+                self._brace_entry(src, item, item_pos)
+        # Reads.
+        for pos, arg_start, arg_end in a._iter_raw_reads(src):
+            fn = a._innermost_callable(parser, pos)
+            params = fn.params if fn is not None and fn.name in a.wrappers else ()
+            expr = src.code[arg_start:arg_end]
+            if self._is_definition(src, pos) or not expr.strip():
+                continue
+            method = src.masked[pos:pos + 12].startswith("GetParameter")
+            names, slot = self.resolve(src, arg_start, expr, params)
+            if slot:
+                continue  # inside a read wrapper: its callers are the reads
+            if not method and not any(n.startswith("/") for n in names) and not re.search(
+                r"config|params", a._receiver(src, pos), flags=re.I
+            ):
+                continue  # the node's own ROS parameter, not a managed one
+            self.uses.append(ParameterUse(
+                self.package, src.rel, _line_of(src.text, pos), "read", " ".join(expr.split()), names,
+            ))
+        for mm in re.finditer(r"\bGetParameters\s*\(", m):
+            args, offsets, _ = self._args(src, mm.end() - 1)
+            if len(args) != 1 or self._is_definition(src, mm.start()):
+                continue
+            for item, item_pos in self._brace_items(src, offsets[0], args[0]) or []:
+                names, _ = self.resolve(src, item_pos, item)
+                self.uses.append(ParameterUse(
+                    self.package, src.rel, _line_of(src.text, item_pos), "read", " ".join(item.split()), names,
+                ))
+        for wrapper in a.wrappers.values():
+            for mm in re.finditer(r"(?<![\w.>:])" + re.escape(wrapper.name) + r"\s*\(", m):
+                fn = a._innermost_callable(parser, mm.start())
+                if fn is not None and fn.name == wrapper.name or self._is_definition(src, mm.start()):
+                    continue
+                args, offsets, _ = self._args(src, mm.end() - 1)
+                if wrapper.arg_index >= len(args):
+                    continue
+                arg_names, _ = self.resolve(src, offsets[wrapper.arg_index], args[wrapper.arg_index])
+                names = []
+                for arg_name in arg_names:
+                    parts = [arg_name if part == "\0" else part for part in wrapper.template]
+                    names.append(_wildcard_join(parts) or f"?{args[wrapper.arg_index].strip()}")
+                self.uses.append(ParameterUse(
+                    self.package, src.rel, _line_of(src.text, mm.start()), "read",
+                    " ".join(args[wrapper.arg_index].split()), names,
+                ))
+
+    def _brace_entry(self, src: CppSource, item: str, item_pos: int) -> None:
+        text = item.strip()
+        if not text.startswith("{"):
+            return  # a constructor call: collected as such
+        inner = self._brace_items(src, item_pos, text)
+        if inner is not None and len(inner) == 2:
+            self._add(src, inner[0][1], "view", inner[0][0], inner[1][0])
+
+    def _brace_items(self, src: CppSource, pos: int, text: str) -> Optional[List[Tuple[str, int]]]:
+        """Elements of a braced list text starting at pos ('{a, b}'), with their offsets."""
+        lead = len(text) - len(text.lstrip())
+        start = pos + lead
+        if start >= len(src.masked) or src.masked[start] != "{":
+            return None
+        close = _match_forward(src.masked, start, "{", "}")
+        args, offsets = self._split_with_offsets(src, start + 1, close)
+        return [(arg, offset + (len(arg) - len(arg.lstrip()))) for arg, offset in zip(args, offsets) if arg.strip()]
+
+    _NOT_A_TYPE = {"return", "else", "new", "throw", "co_return", "case", "co_await", "co_yield", "delete", "do"}
+
+    def _is_definition(self, src: CppSource, pos: int) -> bool:
+        """True when the name at pos is declared or defined there (`void X::Name(`), not called."""
+        m = src.masked
+        i = pos
+        while True:  # skip qualifiers (`Configurator<nodeT>::`, `detail::`)
+            j = _skip_ws_back(m, i - 1)
+            if j < 1 or m[j - 1:j + 1] != "::":
+                break
+            k = _skip_ws_back(m, j - 2)
+            if k >= 0 and m[k] == ">":
+                k = _skip_ws_back(m, _match_backward(m, k, "<", ">") - 1)
+            while k >= 0 and (m[k].isalnum() or m[k] == "_"):
+                k -= 1
+            i = k + 1
+        j = _skip_ws_back(m, i - 1)
+        if j < 0:
+            return False
+        if m[max(0, j - 1):j + 1] == "->":
+            return False
+        if m[j] in "&*>":
+            return True
+        if m[j].isalnum() or m[j] == "_":
+            word = re.search(r"[A-Za-z_]\w*$", m[:j + 1]).group(0)
+            return word not in self._NOT_A_TYPE
+        return False
+
+
+class PyInventory:
+    """Declarations and reads of one Python module."""
+
+    def __init__(self, module: PyModuleAnalyzer):
+        self.module = module
+        self.uses: List[ParameterUse] = []
+
+    def _loop_values(self, node: ast.AST, ident: str) -> Optional[List[str]]:
+        current = self.module.parents.get(node)
+        while current is not None:
+            generators = []
+            if isinstance(current, (ast.For, ast.AsyncFor)):
+                generators = [(current.target, current.iter)]
+            elif isinstance(current, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
+                generators = [(g.target, g.iter) for g in current.generators]
+            for target, iterable in generators:
+                if isinstance(target, ast.Name) and target.id == ident and isinstance(iterable, (ast.Tuple, ast.List, ast.Set)):
+                    values = [e.value for e in iterable.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)]
+                    if len(values) == len(iterable.elts):
+                        return values
+            current = self.module.parents.get(current)
+        return None
+
+    def resolve(self, node: ast.AST, slot_params: Sequence[str] = ()) -> Tuple[List[str], bool]:
+        parts = self.module.resolve_parts(node, slot_params)
+        if "\0" in parts:
+            return [], True
+        if None in parts:
+            names = {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+            bindings = {ident: self._loop_values(node, ident) for ident in sorted(names)}
+            bindings = {k: v for k, v in bindings.items() if v}
+            if bindings:
+                saved = dict(self.module.constants)
+                out = []
+                try:
+                    keys = sorted(bindings)
+                    for combination in _product([bindings[k] for k in keys]):
+                        self.module.constants.update(dict(zip(keys, combination)))
+                        out.append(_wildcard_join(self.module.resolve_parts(node, slot_params)) or f"?{ast.unparse(node)}")
+                finally:
+                    self.module.constants = saved
+                return sorted(set(out)), False
+        name = _wildcard_join(parts)
+        return [name or f"?{ast.unparse(node)}"], False
+
+    @staticmethod
+    def type_of(node: Optional[ast.AST]) -> Optional[str]:
+        if node is None:
+            return None
+        text = ast.unparse(node)
+        m = re.search(r"(?:Type\.|\b)(BOOL|INTEGER|DOUBLE|STRING|BYTE_ARRAY|BOOL_ARRAY|INTEGER_ARRAY|DOUBLE_ARRAY|STRING_ARRAY)\b", text)
+        return PY_PARAMETER_TYPES.get(m.group(1)) if m else None
+
+    def _add(self, call: ast.AST, kind: str, name_node: ast.AST, type_node: Optional[ast.AST], slot_params=()) -> None:
+        names, slot = self.resolve(name_node, slot_params)
+        if slot:
+            return
+        self.uses.append(ParameterUse(
+            self.module.package, self.module.rel, call.lineno, kind, ast.unparse(name_node), names,
+            self.type_of(type_node), ast.unparse(type_node) if type_node is not None else "",
+        ))
+
+    def collect(self) -> None:
+        mod = self.module
+        for call in ast.walk(mod.tree):
+            if not isinstance(call, ast.Call):
+                continue
+            func = call.func
+            callee = _py_callee(call)
+            receiver = ast.unparse(func.value) if isinstance(func, ast.Attribute) else ""
+            fn_params = self._enclosing_params(call)
+            if callee == "ConfigurationEntry":
+                name = call.args[0] if call.args else next((k.value for k in call.keywords if k.arg == "full_name"), None)
+                type_ = call.args[1] if len(call.args) > 1 else next((k.value for k in call.keywords if k.arg == "parameter_type"), None)
+                if name is not None:
+                    self._add(call, "view", name, type_)
+                continue
+            if callee == "declare_parameter" and PY_CONFIG_RECEIVER_RE.search(receiver) and call.args:
+                self._add(call, "declare", call.args[0], call.args[1] if len(call.args) > 1 else None, fn_params)
+                continue
+            if callee == "declare_parameters" and PY_CONFIG_RECEIVER_RE.search(receiver) and len(call.args) >= 2:
+                names, types = call.args[0], call.args[1]
+                if isinstance(names, (ast.List, ast.Tuple)) and isinstance(types, (ast.List, ast.Tuple)) and len(names.elts) == len(types.elts):
+                    for name, type_ in zip(names.elts, types.elts):
+                        self._add(call, "declare", name, type_)
+                else:
+                    self._add(call, "declare", names, None)
+                continue
+            if callee in READ_METHODS_PY and isinstance(func, ast.Attribute) and call.args:
+                names, slot = self.resolve(call.args[0], fn_params)
+                if slot:
+                    continue
+                if not PY_CONFIG_RECEIVER_RE.search(receiver) and not any(n.startswith("/") for n in names):
+                    continue  # the node's own ROS parameter
+                self.uses.append(ParameterUse(mod.package, mod.rel, call.lineno, "read", ast.unparse(call.args[0]), names))
+                continue
+            if callee == "get_parameters" and isinstance(func, ast.Attribute) and PY_CONFIG_RECEIVER_RE.search(receiver) and call.args:
+                names_node = call.args[0]
+                for element in (names_node.elts if isinstance(names_node, (ast.List, ast.Tuple)) else [names_node]):
+                    names, _ = self.resolve(element, fn_params)
+                    self.uses.append(ParameterUse(mod.package, mod.rel, call.lineno, "read", ast.unparse(element), names))
+                continue
+            if callee in mod.wrappers and not (isinstance(func, ast.Attribute) and callee in READ_METHODS_PY):
+                index, template = mod.wrappers[callee]
+                if index < len(call.args):
+                    arg_names, _ = self.resolve(call.args[index])
+                    names = []
+                    for arg_name in arg_names:
+                        parts = [arg_name if part == "\0" else part for part in template]
+                        names.append(_wildcard_join(parts) or f"?{ast.unparse(call.args[index])}")
+                    self.uses.append(ParameterUse(mod.package, mod.rel, call.lineno, "read", ast.unparse(call.args[index]), names))
+
+    def _enclosing_params(self, node: ast.AST) -> List[str]:
+        current = self.module.parents.get(node)
+        while current is not None:
+            if isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if current.name in self.module.wrappers:
+                    return [a.arg for a in current.args.args]
+                return []
+            current = self.module.parents.get(current)
+        return []
+
+
+def inventory_workspace(workspace: Path, schema_file: Path, packages: Optional[List[Path]] = None) -> Inventory:
+    """Every managed-parameter declaration and read in the workspace's III packages."""
+    matcher = NameMatcher(load_schema(schema_file))
+    inventory = Inventory()
+    packages = packages if packages is not None else discover_packages(workspace)
+    for package_dir in packages:
+        package = package_dir.name
+        cpp_sources: List[CppSource] = []
+        py_files: Dict[str, str] = {}
+        for path in iter_source_files(package_dir):
+            try:
+                rel = path.relative_to(workspace).as_posix()
+            except ValueError:
+                rel = path.as_posix()
+            pkg_rel = path.relative_to(package_dir.parent).as_posix()
+            if any(pkg_rel.startswith(prefix) or pkg_rel == prefix for prefix in IMPLEMENTATION_FILES):
+                continue
+            text = path.read_text(encoding="utf-8", errors="replace")
+            inventory.files_scanned += 1
+            inventory.markers.extend(find_markers(rel, text))
+            if path.suffix in CPP_SUFFIXES:
+                cpp_sources.append(lex_cpp(path, rel, text))
+            else:
+                py_files[rel] = text
+        if any(re.search(r"GetParameter|get_parameter|DeclareParameter|configuration_entry_t|ConfigurationEntry", src.text)
+               for src in cpp_sources):
+            analyzer = CppPackageAnalyzer(package, cpp_sources, matcher)
+            analyzer.prepare()
+            cpp = CppInventory(analyzer)
+            cpp.collect()
+            inventory.uses.extend(cpp.uses)
+        wrappers: Dict[str, Tuple[int, List[Optional[str]]]] = {}
+        modules = []
+        for rel, text in py_files.items():
+            if not re.search(r"get_parameter|declare_parameter|ConfigurationEntry", text):
+                continue
+            try:
+                module = PyModuleAnalyzer(package, rel, text, matcher, {})
+            except SyntaxError:
+                continue
+            wrappers.update(module.collect_wrappers())
+            modules.append(module)
+        for module in modules:
+            module.wrappers = wrappers
+            py = PyInventory(module)
+            py.collect()
+            inventory.uses.extend(py.uses)
+    inventory.uses.sort(key=lambda u: (u.path, u.line, u.kind, tuple(u.names)))
+    return inventory
+
+
+###############################################################################
 # CLI
 ###############################################################################
 
@@ -2011,7 +2586,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--schema", type=Path, default=default_schema())
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--keys", action="store_true", help="print the known-violation keys")
+    parser.add_argument(
+        "--inventory", action="store_true",
+        help="print every managed-parameter declaration and read (schema consistency) as JSON",
+    )
     args = parser.parse_args(argv)
+    if args.inventory:
+        inventory = inventory_workspace(args.workspace, args.schema)
+        print(json.dumps({
+            "files_scanned": inventory.files_scanned,
+            "uses": [use.as_dict() for use in inventory.uses],
+        }, indent=2))
+        return 0
     result = scan_workspace(args.workspace, args.schema)
     if args.json:
         print(json.dumps({
