@@ -100,6 +100,28 @@ perception:
       type: float
       value: 1.0
       min: 0.0
+    body_exclusion_boxes:
+      type: float_array
+      value:
+      - -0.12
+      - -0.07
+      - 0.03
+      - 0.12
+      - 0.1
+      - 0.25
+      - 0.04
+      - -0.12
+      - 0.13
+      - 0.36
+      - 0.08
+      - 0.4
+      - -0.38
+      - -0.07
+      - 0.03
+      - -0.16
+      - 0.12
+      - 0.4
+      description: Boxes in the drone frame whose radar returns are the aircraft itself (gripper, GNSS antennas) and are dropped before the PL mapper, 6 values per box [min_x, min_y, min_z, max_x, max_y, max_z] in metres; empty for none. A malformed list fails the mapper's configure step; at run time it keeps the boxes in use.
     predict_callback_period_ms:
       type: int
       value: 25
@@ -892,6 +914,18 @@ behavior:
     value: 2.0
     min: 0.5
     max: 5.0
+  top_crossing_sag_ratio:
+    type: float
+    value: 0.04
+    min: 0.0
+    max: 0.2
+    description: How much higher than its stored overview height the top conductor may be anywhere in its span (sag, attachments of different heights), as a fraction of the pylon span from the stored pylon overview. The over-the-top crossing is planned top_clearance_m above the stored top line plus this allowance.
+  top_crossing_unknown_span_sag_m:
+    type: float
+    value: 1.5
+    min: 0.0
+    max: 5.0
+    description: Height (m) the top conductor may rise above its stored overview height when no two-pylon overview gives the span, or the stored line lies outside it; added to the over-the-top crossing like the span-scaled allowance.
   horizontal_clearance_m:
     type: float
     value: 2.0
