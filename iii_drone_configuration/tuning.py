@@ -995,7 +995,12 @@ class TuningSessionStore:
                 transaction_id=transaction_id,
                 request_id=request_id,
                 revision=state["revision"],
-                body={"request_fingerprint": request_fingerprint, "result": result},
+                body={
+                    "request_fingerprint": request_fingerprint,
+                    "result": result,
+                    # Who asked, for the flight records (flight_record_feed).
+                    "operator_id": operator_id,
+                },
             )
             self._advance_state(state, entry=entry, last_result=result)
             return result
@@ -1049,7 +1054,12 @@ class TuningSessionStore:
                 transaction_id=transaction_id,
                 request_id=request_id,
                 revision=state["revision"],
-                body={"request_fingerprint": request_fingerprint, "result": result},
+                body={
+                    "request_fingerprint": request_fingerprint,
+                    "result": result,
+                    # Who asked, for the flight records (flight_record_feed).
+                    "operator_id": operator_id,
+                },
             )
             self._advance_state(state, entry=entry, last_result=result)
             return result

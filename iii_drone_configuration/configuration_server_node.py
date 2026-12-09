@@ -87,6 +87,7 @@ from iii_drone_configuration.schema_utils import (
     seed_runtime_configuration,
     save_parameter_file,
 )
+from iii_drone_configuration import flight_record_feed
 from iii_drone_configuration.tuning import (
     NOT_RUNNING_MESSAGE,
     TransactionPlan,
@@ -160,7 +161,12 @@ def _write_service(callback):
                 response.success = False
                 response.message = WRITES_CLOSED_MESSAGE
                 return response
-            return callback(self, request, response)
+            try:
+                return callback(self, request, response)
+            finally:
+                # Every write: the flight records see the result and the
+                # active set it leaves (flight_record_feed).
+                self._publish_flight_record_feed()
 
     return wrapper
 
@@ -257,6 +263,14 @@ class ConfigurationServer(Node):
         self._writes_closed = False
         self.heartbeat_cb_group = MutuallyExclusiveCallbackGroup()
         self._heartbeat_publisher = None
+        # The flight records' feed (flight_record_feed): the active set and
+        # every tuning WAL record from this process's start on.
+        self._server_started_at = self._utc_now()
+        self._active_set_publisher = None
+        self._updates_publisher = None
+        self._feed_active_set_key: Optional[str] = None
+        self._feed_session_id: Optional[str] = None
+        self._feed_sequence = 0
         self.heartbeat_timer = None
         self.initialized = False
 
@@ -627,6 +641,85 @@ class ConfigurationServer(Node):
             HEARTBEAT_PERIOD_SEC, self.publish_heartbeat, callback_group=self.heartbeat_cb_group
         )
         self.publish_heartbeat()
+        feed_qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self._active_set_publisher = self.create_publisher(
+            String, flight_record_feed.ACTIVE_SET_TOPIC, feed_qos
+        )
+        self._updates_publisher = self.create_publisher(
+            String,
+            flight_record_feed.UPDATES_TOPIC,
+            QoSProfile(
+                depth=flight_record_feed.UPDATES_DEPTH,
+                durability=DurabilityPolicy.TRANSIENT_LOCAL,
+            ),
+        )
+        with self._state_lock:
+            # The records written before this start were fed by the process
+            # that wrote them.
+            try:
+                status = self._tuning_store.status() if self._tuning_store is not None else None
+            except Exception:
+                status = None
+            if status is not None and status.get("session_id"):
+                self._feed_session_id = status["session_id"]
+                self._feed_sequence = int(status.get("wal_sequence") or 0)
+            self._publish_flight_record_feed()
+
+    def _publish_flight_record_feed(self) -> None:
+        """Publish new tuning WAL records and the active set when it changed.
+
+        Called after every write and recovery; never raises.
+        """
+        if getattr(self, "_active_set_publisher", None) is None:
+            return
+        if self._shutdown_requested.is_set():
+            return
+        with self._state_lock:
+            try:
+                store = self._tuning_store
+                status = store.status() if store is not None else None
+                if store is not None and status is not None and status.get("session_id"):
+                    session_id = status["session_id"]
+                    after = self._feed_sequence if session_id == self._feed_session_id else 0
+                    head = int(status.get("wal_sequence") or 0)
+                    while after < head:
+                        batch = store.journal_batch(
+                            session_id=session_id, after_sequence=after, limit=1000
+                        )
+                        entries = list(batch.get("entries") or [])
+                        for document in flight_record_feed.update_documents(
+                            entries,
+                            profile=self._profile_name,
+                            parameter_set=self.current_parameter_file,
+                        ):
+                            message = String()
+                            message.data = self._canonical_json(document)
+                            self._updates_publisher.publish(message)
+                        through = int(batch.get("through_sequence") or after)
+                        if through <= after:
+                            break
+                        after = through
+                    self._feed_session_id = session_id
+                    self._feed_sequence = after
+                document = flight_record_feed.active_set_document(
+                    profile=self._profile_name,
+                    published_at=self._utc_now(),
+                    server_started_at=self._server_started_at,
+                    parameter_set=self.current_parameter_file,
+                    default_parameter_set=self._default_snapshot_file_name(),
+                    source_file=self._default_parameter_file_path,
+                    values=self.server_values,
+                    pending_boot_values=self._pending_boot_values,
+                    status=status,
+                )
+                key = self._canonical_json({k: v for k, v in document.items() if k != "published_at"})
+                if key != self._feed_active_set_key:
+                    message = String()
+                    message.data = self._canonical_json(document)
+                    self._active_set_publisher.publish(message)
+                    self._feed_active_set_key = key
+            except Exception as exc:
+                self.get_logger().warning(f"flight record feed not published: {exc}")
 
     def publish_heartbeat(self) -> None:
         if self._heartbeat_publisher is None or self._shutdown_requested.is_set():
@@ -977,6 +1070,8 @@ class ConfigurationServer(Node):
                     pending_boot_values=self._pending_boot_values,
                     persistence_reference=self.current_parameter_file,
                 )
+                if result is not None:
+                    self._publish_flight_record_feed()
                 if result is not None and result.get("status") == "divergent":
                     self.get_logger().error(
                         "Interrupted configuration transaction recovered as divergent; "
@@ -1043,6 +1138,7 @@ class ConfigurationServer(Node):
                     pending_boot_values=self._pending_boot_values,
                     persistence_reference=self.current_parameter_file,
                 )
+                self._publish_flight_record_feed()
                 if result["reconciled"]:
                     self.get_logger().info(
                         "Configuration divergence reconciled to the exact prior durable state."

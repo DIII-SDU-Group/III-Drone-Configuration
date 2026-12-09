@@ -2136,3 +2136,61 @@ def test_the_active_set_is_never_deleted(configured_server):
     server._delete_runtime_snapshot_file("snapshots/runtime_parameters_kept.yaml")
 
     assert kept.is_file()
+
+
+def test_server_feeds_flight_records_the_active_set_and_every_write(
+    configured_server, monkeypatch
+):
+    """flight_record_feed: the complete active set at start and after each
+    change, one update document per terminal WAL record."""
+    server, _ = configured_server
+    published = {"active": [], "updates": []}
+    monkeypatch.setattr(
+        server._active_set_publisher, "publish",
+        lambda message: published["active"].append(json.loads(message.data)),
+    )
+    monkeypatch.setattr(
+        server._updates_publisher, "publish",
+        lambda message: published["updates"].append(json.loads(message.data)),
+    )
+    # The start's document was published before the capture: publish again
+    # only on a change.
+    server._feed_active_set_key = None
+    server._publish_flight_record_feed()
+    assert len(published["active"]) == 1
+    first = published["active"][0]
+    assert first["schema"] == "iii.configuration-active-set/v1"
+    assert first["values"]["/control/gains/p"] == pytest.approx(1.5)
+    assert first["parameter_count"] == len(server.managed_keys)
+    assert first["parameter_set"] == "tracked/default.yaml"
+    assert first["source_file_sha256"]
+    server._publish_flight_record_feed()
+    assert len(published["active"]) == 1  # unchanged: not published again
+
+    live = {"/node_a": {"/control/gains/p": 1.5, "/control/mode": "auto"}}
+    server.node_registry = {
+        node: ManagedNodeRecord(node, sorted(values), dict(values)) for node, values in live.items()
+    }
+    monkeypatch.setattr(server, "_call_set_parameter", lambda node, name, value: (live[node].__setitem__(name, value), (True, ""))[1])
+    monkeypatch.setattr(server, "_call_get_parameters", lambda node, names: {name: live[node][name] for name in names})
+    raw = json.dumps({
+        "schema": "iii.configuration-transaction-request/v1",
+        "request_id": "feed-1",
+        "expected_revision": 0,
+        "operator_id": "iii-gc-v2-browser",
+        "edits": [{"node_id": "control", "name": "/control/gains/p", "value": 2.5}],
+    }, sort_keys=True, separators=(",", ":"))
+    response = server.apply_configuration_transaction_callback(
+        SimpleNamespace(request_json=raw), SimpleNamespace(success=False, message="", result_json="")
+    )
+    assert response.success
+    assert len(published["updates"]) == 1
+    update = published["updates"][0]
+    assert update["source"] == "gui"
+    assert update["kind"] == "committed"
+    assert update["changes"][0]["name"] == "/control/gains/p"
+    assert update["changes"][0]["old"] == pytest.approx(1.5)
+    assert update["changes"][0]["new"] == pytest.approx(2.5)
+    assert update["changes"][0]["result"] == "applied_live"
+    assert published["active"][-1]["values"]["/control/gains/p"] == pytest.approx(2.5)
+    assert published["active"][-1]["revision"] == 1
