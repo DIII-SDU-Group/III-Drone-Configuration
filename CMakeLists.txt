@@ -384,22 +384,22 @@ if(BUILD_TESTING)
   ament_add_pytest_test(
     test_python_configuration_server
     "${PROJECT_SOURCE_DIR}/test/test_configuration_server.py"
+    # The server is a live node from its construction: a coordinated domain
+    # keeps it off the graph of a stack (and of a concurrent test run) on the
+    # same host. A fixed domain was shared by every worktree's run.
+    RUNNER "${PROJECT_SOURCE_DIR}/test/ros_domain_isolated_runner.py"
     TIMEOUT 120
     APPEND_ENV
       PYTHONPATH=${PROJECT_SOURCE_DIR}:${CMAKE_CURRENT_BINARY_DIR}:$ENV{PYTHONPATH}
-    ENV
-      # The server is a live node from its construction: keep it off the
-      # graph of a stack running on the same host.
-      ROS_DOMAIN_ID=222
   )
 
   ament_add_pytest_test(
     test_python_configuration_e2e
     "${PROJECT_SOURCE_DIR}/test/test_configuration_e2e.py"
+    RUNNER "${PROJECT_SOURCE_DIR}/test/ros_domain_isolated_runner.py"
     APPEND_ENV
       PYTHONPATH=${PROJECT_SOURCE_DIR}:${CMAKE_CURRENT_BINARY_DIR}:$ENV{PYTHONPATH}
     ENV
-      ROS_DOMAIN_ID=221
       III_CONFIGURATOR_MANAGED_TEST_NODE=${CMAKE_CURRENT_BINARY_DIR}/configurator_managed_test_node
   )
 
@@ -456,6 +456,39 @@ if(BUILD_TESTING)
   ament_add_pytest_test(
     test_python_cable_takeoff_pose_contract
     "${PROJECT_SOURCE_DIR}/test/test_cable_takeoff_pose_contract.py"
+    APPEND_ENV
+      PYTHONPATH=${PROJECT_SOURCE_DIR}:${CMAKE_CURRENT_BINARY_DIR}:$ENV{PYTHONPATH}
+  )
+
+  # The server holds arming around every write. It builds live configuration
+  # servers, so it runs in a coordinated domain of its own.
+  ament_add_pytest_test(
+    test_python_configuration_arming_holds
+    "${PROJECT_SOURCE_DIR}/test/test_configuration_arming_holds.py"
+    RUNNER "${PROJECT_SOURCE_DIR}/test/ros_domain_isolated_runner.py"
+    TIMEOUT 180
+    APPEND_ENV
+      PYTHONPATH=${PROJECT_SOURCE_DIR}:${CMAKE_CURRENT_BINARY_DIR}:$ENV{PYTHONPATH}
+  )
+
+  ament_add_pytest_test(
+    test_python_flight_record_feed
+    "${PROJECT_SOURCE_DIR}/test/test_flight_record_feed.py"
+    APPEND_ENV
+      PYTHONPATH=${PROJECT_SOURCE_DIR}:${CMAKE_CURRENT_BINARY_DIR}:$ENV{PYTHONPATH}
+  )
+
+  # The conftest's guard against writes into the live configuration roots.
+  ament_add_pytest_test(
+    test_python_live_root_guard
+    "${PROJECT_SOURCE_DIR}/test/test_live_root_guard.py"
+    APPEND_ENV
+      PYTHONPATH=${PROJECT_SOURCE_DIR}:${CMAKE_CURRENT_BINARY_DIR}:$ENV{PYTHONPATH}
+  )
+
+  ament_add_pytest_test(
+    test_python_worktree_roots
+    "${PROJECT_SOURCE_DIR}/test/test_worktree_roots.py"
     APPEND_ENV
       PYTHONPATH=${PROJECT_SOURCE_DIR}:${CMAKE_CURRENT_BINARY_DIR}:$ENV{PYTHONPATH}
   )
