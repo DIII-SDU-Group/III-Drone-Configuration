@@ -73,7 +73,7 @@ from iii_drone_configuration.installed_contracts import (
     load_installed_contract,
     resolve_installed_contract_root,
 )
-from iii_drone_configuration.parameter_handler import ParameterHandler
+from iii_drone_configuration.parameter_handler import ParameterHandler, coerce_to_schema_type
 from iii_drone_configuration.schema_utils import (
     build_parameter_file_data,
     normalize_parameter_set_reference,
@@ -900,7 +900,10 @@ class ConfigurationServer(Node):
             return False, f"Service not available for {node_fq_name}"
 
         request = SetParameters.Request()
-        parameter = rclpy.parameter.Parameter(name=parameter_name, value=value)
+        try:
+            parameter = self._typed_parameter(parameter_name, value)
+        except (TypeError, ValueError) as exc:
+            return False, str(exc)
         request.parameters = [parameter.to_parameter_msg()]
 
         response = self._call_client(
@@ -914,6 +917,24 @@ class ConfigurationServer(Node):
             return False, f"No result returned by {node_fq_name}"
         result = response.results[0]
         return bool(result.successful), str(result.reason)
+
+    def _typed_parameter(self, parameter_name: str, value: object) -> Parameter:
+        """The parameter message value in the schema's type.
+
+        rclpy infers a parameter's type from the Python value, so an integer
+        for a double parameter would be refused by the node. A managed
+        parameter is set in its schema type; a name the schema does not know
+        keeps rclpy's inference.
+        """
+
+        if self.native_core is not None and parameter_name in self.managed_keys:
+            entry = self.native_core.get_schema_entry(parameter_name)
+            return Parameter(
+                name=parameter_name,
+                type_=Parameter.Type(int(entry["parameter_type"])),
+                value=coerce_to_schema_type(parameter_name, entry["type"], value),
+            )
+        return Parameter(name=parameter_name, value=value)
 
     def reconcile_nodes(self) -> None:
         if self._shutdown_requested.is_set():
@@ -1636,11 +1657,18 @@ class ConfigurationServer(Node):
             entry = self.native_core.get_schema_entry(name)
             if bool(entry.get("readonly", False) or entry.get("read_only", False)):
                 raise TuningError(f"configuration parameter is read-only: {name}")
+            # Every write (GUI, CLI sync, snapshot load, legacy service)
+            # passes here: the value takes the schema's type, so a whole
+            # float sent as JSON 3 is set, persisted and journalled as 3.0.
+            try:
+                value = coerce_to_schema_type(name, entry["type"], edit["value"])
+            except (TypeError, ValueError) as exc:
+                raise TuningError(str(exc)) from exc
             prepared.append(
                 {
                     "node_id": edit["node_id"],
                     "name": name,
-                    "value": edit["value"],
+                    "value": value,
                     "restart_required": self._restart_semantics(name),
                 }
             )

@@ -5,6 +5,7 @@ import pytest
 import yaml
 
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup, ReentrantCallbackGroup
+from rcl_interfaces.msg import ParameterType
 
 from iii_drone_configuration.configuration_server_node import (
     ConfigurationServer,
@@ -1025,6 +1026,129 @@ def test_server_batch_transaction_validates_applies_reads_persists_and_replays_a
     assert stale.success is False
     assert json.loads(stale.result_json)["reason"] == "stale expected revision"
     assert all(values["/control/gains/p"] == 2.25 for values in live.values())
+
+
+def test_server_batch_sets_whole_numbers_in_the_schema_type(configured_server, monkeypatch):
+    # A browser sends the double 3.0 as the JSON number 3 (field 2026-12-08:
+    # matching_line_max_dist could not be set to 3.0 from the GUI). The value
+    # takes the schema's type before it is set, persisted or journalled.
+    server, tmp_path = configured_server
+    live = {
+        "/node_a": {
+            "/control/gains/p": 1.5,
+            "/perception/pl_mapper/weights": [1.0, 2.5, 3.5],
+            "/perception/pl_mapper/ids": [1, 2, 3],
+        },
+    }
+    server.node_registry = {
+        node: ManagedNodeRecord(node, sorted(values), dict(values))
+        for node, values in live.items()
+    }
+    set_calls = []
+
+    def set_value(node, name, value):
+        set_calls.append((name, value))
+        live[node][name] = value
+        return True, ""
+
+    monkeypatch.setattr(server, "_call_set_parameter", set_value)
+    monkeypatch.setattr(
+        server,
+        "_call_get_parameters",
+        lambda node, names: {name: live[node][name] for name in names},
+    )
+    raw = _transaction_request(
+        request_id="whole-numbers",
+        revision=0,
+        edits=[
+            {"node_id": "control", "name": "/control/gains/p", "value": 3},
+            {"node_id": "control", "name": "/perception/pl_mapper/weights", "value": [1, 2, 4]},
+            {"node_id": "control", "name": "/perception/pl_mapper/ids", "value": [4.0, 5]},
+        ],
+    )
+    assert '"value":3}' in raw
+    response = server.apply_configuration_transaction_callback(
+        SimpleNamespace(request_json=raw),
+        SimpleNamespace(success=False, message="", result_json=""),
+    )
+
+    assert response.success, response.message
+    values = dict(set_calls)
+    assert values["/control/gains/p"] == 3.0 and isinstance(values["/control/gains/p"], float)
+    assert values["/perception/pl_mapper/weights"] == [1.0, 2.0, 4.0]
+    assert all(isinstance(item, float) for item in values["/perception/pl_mapper/weights"])
+    assert values["/perception/pl_mapper/ids"] == [4, 5]
+    assert all(type(item) is int for item in values["/perception/pl_mapper/ids"])
+    assert isinstance(server.server_values["/control/gains/p"], float)
+    persisted = yaml.safe_load(
+        _snapshot_path(tmp_path, server.current_parameter_file).read_text()
+    )["/**"]["ros__parameters"]
+    assert isinstance(persisted["/control/gains/p"], float)
+    assert all(isinstance(item, float) for item in persisted["/perception/pl_mapper/weights"])
+
+
+@pytest.mark.parametrize(
+    "name, value, reason",
+    [
+        ("/control/gains/p", "3.0", "/control/gains/p takes a decimal number"),
+        ("/control/gains/p", True, "/control/gains/p takes a decimal number"),
+        ("/perception/pl_mapper/ids", [1, 2.5], "/perception/pl_mapper/ids[1] takes an integer"),
+        ("/perception/pl_mapper/weights", 1.0, "/perception/pl_mapper/weights takes a list"),
+        ("/control/enabled", 1, "/control/enabled takes true or false"),
+        ("/control/mode", 3, "/control/mode takes a string"),
+    ],
+)
+def test_server_batch_refuses_a_value_not_of_the_schema_type(
+    configured_server, monkeypatch, name, value, reason
+):
+    server, _ = configured_server
+    monkeypatch.setattr(
+        server,
+        "_call_set_parameter",
+        lambda *_args: pytest.fail("a mistyped value must not reach a node"),
+    )
+    response = server.apply_configuration_transaction_callback(
+        SimpleNamespace(
+            request_json=_transaction_request(
+                request_id=f"mistyped-{name}",
+                revision=0,
+                edits=[{"node_id": "control", "name": name, "value": value}],
+            )
+        ),
+        SimpleNamespace(success=False, message="", result_json=""),
+    )
+
+    assert response.success is False
+    assert reason in response.message
+    assert server._require_tuning_store().status()["revision"] == 0
+
+
+def test_server_sets_a_managed_parameter_in_its_schema_type(configured_server, monkeypatch):
+    server, _ = configured_server
+    client = SimpleNamespace(wait_for_service=lambda timeout_sec: True)
+    monkeypatch.setattr(server, "create_client", lambda *args, **kwargs: client)
+    monkeypatch.setattr(server, "destroy_client", lambda _: None)
+    requests = []
+
+    def fake_call_client(actual_client, request, timeout_sec):
+        requests.append(request)
+        return SimpleNamespace(results=[SimpleNamespace(successful=True, reason="")])
+
+    monkeypatch.setattr(server, "_call_client", fake_call_client)
+
+    assert server._call_set_parameter("/node_a", "/control/gains/p", 3) == (True, "")
+    assert server._call_set_parameter("/node_a", "/perception/pl_mapper/weights", [1, 2]) == (True, "")
+    assert server._call_set_parameter("/node_a", "/perception/pl_mapper/ids", [7.0]) == (True, "")
+    success, message = server._call_set_parameter("/node_a", "/control/gains/p", "high")
+
+    double, double_array, integer_array = (request.parameters[0].value for request in requests)
+    assert double.type == ParameterType.PARAMETER_DOUBLE and double.double_value == 3.0
+    assert double_array.type == ParameterType.PARAMETER_DOUBLE_ARRAY
+    assert list(double_array.double_array_value) == [1.0, 2.0]
+    assert integer_array.type == ParameterType.PARAMETER_INTEGER_ARRAY
+    assert list(integer_array.integer_array_value) == [7]
+    assert success is False and "takes a decimal number" in message
+    assert len(requests) == 3
 
 
 def test_server_batch_failure_compensates_every_previously_updated_node_and_key(

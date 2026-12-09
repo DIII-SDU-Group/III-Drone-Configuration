@@ -5,7 +5,7 @@ import pytest
 import yaml
 
 from iii_drone_configuration._native import NativeConfiguratorCore
-from iii_drone_configuration.parameter_handler import ParameterHandler
+from iii_drone_configuration.parameter_handler import ParameterHandler, coerce_to_schema_type
 
 from conftest import TEST_SCHEMA_FILE
 
@@ -278,3 +278,50 @@ def test_a_consistent_set_applies_regardless_of_its_order():
     with pytest.raises(RuntimeError, match="below schema minimum"):
         handler.set_params({strict: 0.5})
     assert handler.get_param_value(strict) == pytest.approx(0.75)
+
+
+@pytest.mark.parametrize(
+    "schema_type, value, expected",
+    [
+        ("float", 3, 3.0),
+        ("float", 3.25, 3.25),
+        ("int", 3, 3),
+        ("int", 3.0, 3),
+        ("bool", False, False),
+        ("string", "map", "map"),
+        ("float_array", [1, 2.5], [1.0, 2.5]),
+        ("int_array", [1, 2.0], [1, 2]),
+        ("bool_array", [True, False], [True, False]),
+        ("string_array", ["a"], ["a"]),
+        ("float_array", [], []),
+    ],
+)
+def test_coerce_to_schema_type_takes_the_schema_type(schema_type, value, expected):
+    result = coerce_to_schema_type("/p", schema_type, value)
+
+    assert result == expected
+    assert type(result) is type(expected)
+    if isinstance(expected, list):
+        assert [type(item) for item in result] == [type(item) for item in expected]
+
+
+@pytest.mark.parametrize(
+    "schema_type, value",
+    [
+        ("float", "3.0"),
+        ("float", True),
+        ("float", float("nan")),
+        ("int", 3.5),
+        ("int", True),
+        ("int", "3"),
+        ("bool", 1),
+        ("string", 3),
+        ("float_array", [1, "2"]),
+        ("int_array", [1.5]),
+        ("float_array", 1.0),
+        ("unknown", 1),
+    ],
+)
+def test_coerce_to_schema_type_refuses_other_values(schema_type, value):
+    with pytest.raises((TypeError, ValueError)):
+        coerce_to_schema_type("/p", schema_type, value)

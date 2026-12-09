@@ -168,6 +168,10 @@ Current responsibilities:
 - synchronize late-joining nodes
 - keep server-owned runtime values converged while the server is active
 - validate a complete operator edit batch before applying any key
+- give every edited value the schema's type first (a float sent as the JSON
+  number 3 is set, persisted and journalled as 3.0; 3.5 for an int, or a
+  string for a number, is refused), and set each managed parameter on its
+  nodes in that type, never in the type rclpy would infer from the value
 - durably journal intent, distributed readback, commit, rejection, and compensation
 - hold node/runtime-restart values as pending until a fresh whole-graph readback
 - block all further writes if exact compensation cannot restore a consistent graph

@@ -1,10 +1,87 @@
 #!/usr/bin/python3
 
+import math
 import os
 from copy import deepcopy
 from typing import Any, Dict, List, Optional
 
 import yaml
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _as_float(name: str, value: Any) -> float:
+    if not _is_number(value):
+        raise TypeError(f"{name} takes a decimal number, not {value!r}")
+    result = float(value)
+    if not math.isfinite(result):
+        raise ValueError(f"{name} takes a finite number, not {value!r}")
+    return result
+
+
+def _as_int(name: str, value: Any) -> int:
+    # A whole-number float (3.0) is the integer 3; 3.5 is refused, never
+    # truncated.
+    if isinstance(value, float) and math.isfinite(value) and value.is_integer():
+        return int(value)
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    raise TypeError(f"{name} takes an integer, not {value!r}")
+
+
+def _as_bool(name: str, value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    raise TypeError(f"{name} takes true or false, not {value!r}")
+
+
+def _as_string(name: str, value: Any) -> str:
+    if isinstance(value, str):
+        return value
+    raise TypeError(f"{name} takes a string, not {value!r}")
+
+
+_SCALAR_COERCIONS = {
+    "float": _as_float,
+    "double": _as_float,
+    "int": _as_int,
+    "integer": _as_int,
+    "bool": _as_bool,
+    "string": _as_string,
+}
+
+_ARRAY_COERCIONS = {
+    "float_array": _as_float,
+    "double_array": _as_float,
+    "int_array": _as_int,
+    "integer_array": _as_int,
+    "bool_array": _as_bool,
+    "string_array": _as_string,
+}
+
+
+def coerce_to_schema_type(name: str, schema_type: str, value: Any) -> Any:
+    """``value`` as the parameter schema's type, or why it is not one.
+
+    A JSON value carries no int/float distinction: a browser sends 3.0 as 3,
+    and rclpy would set an integer on a double parameter, which its node
+    refuses ("setting it to integer is not allowed"). The schema type, never
+    the value's own shape, decides: a number for a float is a float, an
+    integral number for an int is an int, and anything else is refused.
+    """
+
+    kind = str(schema_type).lower()
+    scalar = _SCALAR_COERCIONS.get(kind)
+    if scalar is not None:
+        return scalar(name, value)
+    element = _ARRAY_COERCIONS.get(kind)
+    if element is not None:
+        if not isinstance(value, (list, tuple)):
+            raise TypeError(f"{name} takes a list ({kind}), not {value!r}")
+        return [element(f"{name}[{index}]", item) for index, item in enumerate(value)]
+    raise TypeError(f"{name} has an unknown schema type {schema_type!r}")
 
 
 class ParameterHandler:
