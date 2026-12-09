@@ -443,3 +443,29 @@ def test_journal_batches_are_cursor_bound_and_retained_across_release_turnover(
         next_release.journal_batch(
             session_id=old_status["session_id"], after_sequence=3, limit=10
         )
+
+
+
+
+def test_a_boot_confirmation_records_the_values_the_boot_runs(tmp_path: Path) -> None:
+    tuning = store(tmp_path)
+    plan = prepare(tuning, requested=edits(("/frame", "odom", "runtime")))
+    assert isinstance(plan, TransactionPlan)
+    tuning.commit(plan, observed_values=BASELINE, persistence_reference="snapshots/runtime-boot.yaml")
+    assert tuning.status()["pending_boot_values"] == {"/frame": "odom"}
+
+    with pytest.raises(TuningError, match="lacks the value in force"):
+        tuning.confirm_pending_boot(observed_values={}, request_id="system-boot", exact=False)
+    # At a new boot the processes run what the active set holds, also another value.
+    result = tuning.confirm_pending_boot(
+        observed_values={"/frame": "base"}, request_id="system-boot", exact=False
+    )
+    status = tuning.status()
+    assert result["confirmed"] == ["/frame"]
+    assert status["pending_boot_values"] == {} and status["active_values"]["/frame"] == "base"
+
+    assert tuning.last_boot_id() is None
+    tuning.record_boot_id("boot-7")
+    assert tuning.last_boot_id() == "boot-7"
+    with pytest.raises(TuningError):
+        tuning.record_boot_id("../escape")

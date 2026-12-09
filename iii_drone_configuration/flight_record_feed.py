@@ -63,6 +63,7 @@ _SOURCES = {
     "runtime-api": "runtime_api",
     "operator": "runtime_api",
     "system-cold-restart": "system",
+    "system-boot": "system",
 }
 
 _TERMINAL_KINDS = frozenset({
@@ -147,11 +148,17 @@ def _changes_of(entry: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | N
     if kind == "boot-confirmed":
         confirmed = list((result or {}).get("confirmed") or [])
         observed = body.get("observed_values") or {}
+        at_boot = entry.get("request_id") == "system-boot"
+        message = (
+            "boot-only value in force: III booted from the active set holding it"
+            if at_boot
+            else "boot-only value in force after the cold restart, read back"
+        )
         return (
             [{"name": name, "new": observed.get(name), "result": RESULT_BOOT_CONFIRMED,
-              "message": "boot-only value in force after the cold restart, read back"} for name in confirmed],
+              "message": message} for name in confirmed],
             None,
-            "system-cold-restart",
+            "system-boot" if at_boot else "system-cold-restart",
         )
     if kind == "divergence-reconciled":
         observed = body.get("observed_values") or result.get("observed_values") or {}

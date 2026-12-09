@@ -234,6 +234,24 @@ class TuningSessionStore:
         name = f"{_safe_slug(self.target_id)}--{_safe_slug(self.runtime_profile)}.json"
         return self.root / "selectors" / name
 
+    @property
+    def boot_path(self) -> Path:
+        """The last III boot this target and profile's server started in."""
+        name = f"{_safe_slug(self.target_id)}--{_safe_slug(self.runtime_profile)}.json"
+        return self.root / "boots" / name
+
+    def last_boot_id(self) -> str | None:
+        try:
+            value = _read_document(self.boot_path, label="tuning boot record")
+        except TuningError:
+            return None
+        boot_id = value.get("boot_id")
+        return boot_id if isinstance(boot_id, str) and boot_id else None
+
+    def record_boot_id(self, boot_id: str) -> None:
+        _safe_directory(self.root, create=True)
+        _atomic_document(self.boot_path, {"boot_id": _require_identity(boot_id, label="boot identity")})
+
     def _session_root(self, session_id: str) -> Path:
         if not HASH.fullmatch(session_id):
             raise TuningError("tuning session identity is malformed")
@@ -1450,8 +1468,20 @@ class TuningSessionStore:
         )
 
     def confirm_pending_boot(
-        self, *, observed_values: Mapping[str, Any]
+        self,
+        *,
+        observed_values: Mapping[str, Any],
+        request_id: str = "system-cold-restart",
+        exact: bool = True,
     ) -> dict[str, Any]:
+        """Record the pending boot-only values as in force (``boot-confirmed``).
+
+        ``observed_values`` is what the processes run: a fresh readback after
+        the cold restart (``exact``: it must equal every pending value), or, at
+        a new boot (``request_id="system-boot"``, ``exact=False``), the active
+        set every process of the boot was launched from; the active value
+        becomes the observed one.
+        """
         current = self._load_current()
         if current is None:
             return {"confirmed": [], "revision": 0}
@@ -1460,12 +1490,17 @@ class TuningSessionStore:
         if not pending:
             return {"confirmed": [], "revision": state["revision"]}
         observed = _values(dict(observed_values), label="boot activation readback")
+        missing = sorted(name for name in pending if name not in observed)
+        if missing:
+            raise TuningError(
+                "boot confirmation lacks the value in force of: " + ", ".join(missing)
+            )
         mismatches = {
             name: {"expected": value, "observed": observed.get(name)}
             for name, value in pending.items()
             if observed.get(name) != value
         }
-        if mismatches:
+        if mismatches and exact:
             raise TuningError(
                 "fresh runtime readback does not match pending boot values: "
                 + ", ".join(sorted(mismatches))
@@ -1475,6 +1510,7 @@ class TuningSessionStore:
                 {
                     "session_id": state["session_id"],
                     "revision": state["revision"],
+                    "request_id": request_id,
                     "pending": pending,
                     "observed": {name: observed[name] for name in sorted(pending)},
                 }
@@ -1491,12 +1527,12 @@ class TuningSessionStore:
             state,
             kind="boot-confirmed",
             transaction_id=transaction_id,
-            request_id="system-cold-restart",
+            request_id=_require_identity(request_id, label="boot confirmation request"),
             revision=state["revision"],
             body={"observed_values": observed, "result": result},
         )
         active = dict(state["active_values"])
-        active.update(pending)
+        active.update({name: observed[name] for name in pending})
         self._advance_state(
             state,
             entry=entry,

@@ -22,6 +22,8 @@ def configured_server(monkeypatch, tmp_path):
     monkeypatch.setenv("III_OPERATIONS_ROOT", str(tmp_path / ".iii/operations"))
     monkeypatch.setenv("III_TUNING_STATE_ROOT", str(tmp_path / ".iii/tuning"))
     monkeypatch.setenv("SIMULATION", "true")
+    # Started by hand: no III boot identity unless a test sets one.
+    monkeypatch.delenv("III_SYSTEM_BOOT_ID", raising=False)
     write_bootstrap_parameter_file(tmp_path)
 
     # A plain node: constructing it loads the profile and opens the services.
@@ -2318,3 +2320,165 @@ def test_server_feeds_flight_records_the_active_set_and_every_write(
     assert update["changes"][0]["result"] == "applied_live"
     assert published["active"][-1]["values"]["/control/gains/p"] == pytest.approx(2.5)
     assert published["active"][-1]["revision"] == 1
+
+
+
+# -- Boot-only values after a boot ------------------------------------------------
+#
+# A boot-only value is read only when a process starts. At the first start of
+# the server in a new III boot every node process is launched from the active
+# set, which holds the values written before: they are in force, not pending.
+
+
+def _write_boot_only_value(server, monkeypatch, value="beta"):
+    _live_graph(server, monkeypatch)
+    response, result = _apply(
+        server,
+        request_id=f"boot-only-{value}",
+        revision=server._require_tuning_store().status()["revision"],
+        edits=[{"node_id": "control", "name": "/control/immutable_name", "value": value}],
+    )
+    assert response.success, response.message
+    assert server._pending_boot_values == {"/control/immutable_name": value}
+
+
+def _published_active_set(server):
+    published = []
+    server._active_set_publisher = SimpleNamespace(publish=published.append)
+    server._feed_active_set_key = None
+    server._publish_flight_record_feed()
+    return json.loads(published[-1].data)
+
+
+def _session_pending(server):
+    response = server.get_configuration_session_callback(
+        SimpleNamespace(), SimpleNamespace(success=False, message="", session_json="")
+    )
+    return json.loads(response.session_json)["pending_boot_values"]
+
+
+def _service_pending(server):
+    response = server.get_pending_boot_parameters_callback(
+        SimpleNamespace(), SimpleNamespace(pending_parameters_yaml="", persisted_parameter_file="")
+    )
+    return yaml.safe_load(response.pending_parameters_yaml) or {}
+
+
+def test_after_a_boot_the_boot_only_values_are_in_force_not_pending(configured_server, monkeypatch):
+    server, tmp_path = configured_server
+    monkeypatch.setenv("III_SYSTEM_BOOT_ID", "boot-1")
+    _write_boot_only_value(server, monkeypatch)
+    server.begin_shutdown()
+
+    # III boots again (or the cold restart): a new boot identity.
+    monkeypatch.setenv("III_SYSTEM_BOOT_ID", "boot-2")
+    booted = _restart(monkeypatch, "configuration_server_booted")
+    try:
+        assert booted._pending_boot_values == {}
+        assert _session_pending(booted) == {} and _service_pending(booted) == {}
+        assert booted.server_values["/control/immutable_name"] == "beta"
+        status = booted._require_tuning_store().status()
+        assert status["active_values"]["/control/immutable_name"] == "beta"
+        assert status["last_result"] is not None  # the session itself continues
+        journal = booted._require_tuning_store().journal_batch(
+            session_id=status["session_id"], after_sequence=0, limit=100
+        )
+        last = journal["entries"][-1]
+        assert last["kind"] == "boot-confirmed" and last["request_id"] == "system-boot"
+        from iii_drone_configuration import flight_record_feed
+
+        [update] = list(flight_record_feed.update_documents([last], profile="sim", parameter_set="x"))
+        assert update["source"] == "system"
+        assert "III booted" in update["changes"][0]["message"]
+        document = _published_active_set(booted)
+        assert document["pending_boot_values"] == {}
+
+        # The flight record of this boot: no parameters_pending_at_boot.
+        flight = pytest.importorskip("iii_drone_supervision.flight_data.parameters")
+        events = []
+        record = SimpleNamespace(
+            path=tmp_path / "flight",
+            started_at=flight.layout.parse_iso8601(document["server_started_at"]),
+            update=lambda **fields: None,
+            event=lambda name, **fields: events.append(name),
+        )
+        recorder = flight.ParameterRecorder(lambda: record.started_at)
+        recorder.attach(record)
+        recorder.on_active_set(document)
+        assert "parameters_recorded" in events
+        assert "parameters_pending_at_boot" not in events
+
+        # Nothing is left for the cold restart's confirmation either.
+        activated = booted.activate_pending_boot_parameters_callback(
+            SimpleNamespace(),
+            SimpleNamespace(success=False, message="", activated_parameter_names=[]),
+        )
+        assert activated.success and activated.message == "No boot parameters are pending"
+    finally:
+        booted.begin_shutdown()
+        booted.destroy_node()
+
+
+def test_a_server_restart_within_the_boot_keeps_the_value_pending(configured_server, monkeypatch):
+    server, _tmp_path = configured_server
+    monkeypatch.setenv("III_SYSTEM_BOOT_ID", "boot-1")
+    # The server's first start in this boot.
+    server._confirm_pending_at_new_boot(server._require_tuning_store().status())
+    _write_boot_only_value(server, monkeypatch)
+    server.begin_shutdown()
+
+    # The same boot: the nodes kept their processes and the old value.
+    restarted = _restart(monkeypatch, "configuration_server_same_boot")
+    try:
+        assert restarted._pending_boot_values == {"/control/immutable_name": "beta"}
+        assert _session_pending(restarted) == {"/control/immutable_name": "beta"}
+        assert restarted.server_values["/control/immutable_name"] == "alpha"
+    finally:
+        restarted.begin_shutdown()
+        restarted.destroy_node()
+
+
+def test_without_a_boot_identity_nothing_is_confirmed(configured_server, monkeypatch):
+    server, _tmp_path = configured_server
+    _write_boot_only_value(server, monkeypatch)
+    server.begin_shutdown()
+
+    restarted = _restart(monkeypatch, "configuration_server_by_hand")
+    try:
+        assert restarted._pending_boot_values == {"/control/immutable_name": "beta"}
+    finally:
+        restarted.begin_shutdown()
+        restarted.destroy_node()
+
+
+def test_a_node_that_holds_another_boot_only_value_is_reported_pending(configured_server, monkeypatch):
+    # Nodes start after the server: what they hold is checked as each one
+    # appears, and a boot-only value a node really holds otherwise is pending.
+    server, _tmp_path = configured_server
+    node = {"/control/immutable_name": "gamma", "/control/mode": "auto"}
+
+    def set_on_node(name_of_node, name, value):
+        if name == "/control/immutable_name":
+            return False, "constant"
+        node[name] = value
+        return True, ""
+
+    monkeypatch.setattr(server, "_get_node_fq_names", lambda: ["/control/late_node"])
+    monkeypatch.setattr(server, "_call_list_parameters", lambda name: list(node))
+    monkeypatch.setattr(server, "_call_get_parameters", lambda name, names: {n: node[n] for n in names})
+    monkeypatch.setattr(server, "_call_set_parameter", set_on_node)
+    server.managed_node_notification_callback(SimpleNamespace(data="/control/late_node"))
+
+    assert server._pending_boot_values == {}
+    assert _service_pending(server) == {"/control/immutable_name": "alpha"}
+    assert _session_pending(server) == {"/control/immutable_name": "alpha"}
+    assert _published_active_set(server)["pending_boot_values"] == {"/control/immutable_name": "alpha"}
+    refused = server.activate_pending_boot_parameters_callback(
+        SimpleNamespace(), SimpleNamespace(success=False, message="", activated_parameter_names=[])
+    )
+    assert not refused.success and "/control/immutable_name" in refused.message
+
+    # Its process starts again with the active set: in force, nothing pending.
+    node["/control/immutable_name"] = "alpha"
+    server.managed_node_notification_callback(SimpleNamespace(data="/control/late_node"))
+    assert _service_pending(server) == {} and _session_pending(server) == {}

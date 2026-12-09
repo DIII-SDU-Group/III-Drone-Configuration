@@ -59,6 +59,9 @@ from iii_drone_interfaces.srv import (
 # parameters: '<node>: <reason>' (transient local, so a late reader sees it).
 MANAGED_NODE_REFUSED_TOPIC = "/configuration/configuration_server/managed_node_refused"
 MANAGED_PARAMETER_NODES_ENV = "III_CONFIGURATION_MANAGED_PARAMETER_NODES"
+# One identity per III boot, set by the system daemon on every service it
+# starts at that boot (a restart of the server within the boot keeps it).
+BOOT_ID_ENV = "III_SYSTEM_BOOT_ID"
 # Published once a second from the moment every service is up: the system
 # daemon's readiness heartbeat for this boot-level entity (its frame_id is the
 # runtime profile the server holds).
@@ -251,6 +254,10 @@ class ConfigurationServer(Node):
         self._boot_default_snapshot_file_name: str = ""
         self._runtime_snapshot_file_name: Optional[str] = None
         self._pending_boot_values: dict[str, object] = {}
+        # Boot-only values a running node holds otherwise than the server's
+        # (and not pending a restart): reported as pending, since they are
+        # not in force on that node. Observed by reconciliation.
+        self._boot_mismatches: dict[str, object] = {}
         self._tuning_store: Optional[TuningSessionStore] = None
         # Runtime-changeable values of the current batch that no running node
         # declares: persisted only, taken by their node when it starts.
@@ -424,6 +431,7 @@ class ConfigurationServer(Node):
             now=self._utc_now,
         )
         status = self._tuning_store.status()
+        status = self._confirm_pending_at_new_boot(status)
         if status["session_id"] is None:
             return
         self._pending_boot_values = dict(status["pending_boot_values"])
@@ -451,6 +459,82 @@ class ConfigurationServer(Node):
         self.server_values.update(active_pending)
         if self.parameter_handler is not None:
             self.parameter_handler.set_params(active_pending)
+
+    def _confirm_pending_at_new_boot(self, status: dict) -> dict:
+        """At the first start of a new III boot, the pending values are in force.
+
+        A boot-only value is read only when a process starts. The server is a
+        boot-level entity: its first start in a boot (a new ``III_SYSTEM_BOOT_ID``)
+        means every node process of the boot is launched from the active set
+        as it is now, which holds every value written before the boot, pending
+        ones included. So they are recorded as in force (``boot-confirmed``,
+        ``system-boot``) before anything is published, with the values that
+        set holds (the server has just loaded them). A restart of the server
+        within the same boot changes nothing: the nodes kept their processes.
+        A node that turns out to hold another value is reported as pending by
+        reconciliation (``_boot_mismatches``). Without a boot identity (a
+        server started by hand) nothing is confirmed here.
+        """
+        store = self._tuning_store
+        boot_id = os.environ.get(BOOT_ID_ENV, "").strip()
+        if store is None or not boot_id:
+            return status
+        try:
+            new_boot = store.last_boot_id() != boot_id
+            pending = dict(status.get("pending_boot_values") or {})
+            if new_boot and status.get("session_id") is not None and pending:
+                in_force = {
+                    name: self.server_values.get(name, status["active_values"].get(name))
+                    for name in pending
+                }
+                differing = sorted(name for name, value in pending.items() if in_force[name] != value)
+                store.confirm_pending_boot(
+                    observed_values=in_force, request_id="system-boot", exact=False
+                )
+                self.get_logger().info(
+                    "III booted: the boot-only values pending a restart are in force "
+                    f"({', '.join(sorted(pending))})"
+                    + (
+                        f"; the active set holds other values than pending for {', '.join(differing)}"
+                        if differing
+                        else ""
+                    )
+                )
+                status = store.status()
+            if new_boot:
+                store.record_boot_id(boot_id)
+        except Exception as exc:
+            self.get_logger().error(f"Could not confirm the pending boot-only values at boot: {exc}")
+            return store.status()
+        return status
+
+    def _reported_pending_boot_values(self) -> dict[str, object]:
+        """Pending a restart: the durable pending values, and the boot-only
+        values a running node holds otherwise than the server's."""
+        return {**self._boot_mismatches, **self._pending_boot_values}
+
+    def _refresh_boot_mismatches(self) -> None:
+        """Which boot-only values a running node really holds otherwise (state lock held)."""
+        mismatches: dict[str, object] = {}
+        for record in self.node_registry.values():
+            for name, value in record.values.items():
+                if name in self._pending_boot_values or name not in self.server_values:
+                    continue
+                try:
+                    if self._restart_semantics(name) == "none":
+                        continue
+                except Exception:
+                    continue
+                if value != self.server_values[name]:
+                    mismatches[name] = self.server_values[name]
+        if mismatches != self._boot_mismatches:
+            for name in sorted(set(mismatches) - set(self._boot_mismatches)):
+                self.get_logger().error(
+                    f"A running node holds boot-only parameter {name} at another value than "
+                    f"{mismatches[name]!r}: it is pending until its process starts again"
+                )
+            self._boot_mismatches = mismatches
+            self._publish_flight_record_feed()
 
     def _normalize_parameter_file_reference(
         self, file_name: str, *, default_subdir: str
@@ -709,7 +793,7 @@ class ConfigurationServer(Node):
                     default_parameter_set=self._default_snapshot_file_name(),
                     source_file=self._default_parameter_file_path,
                     values=self.server_values,
-                    pending_boot_values=self._pending_boot_values,
+                    pending_boot_values=self._reported_pending_boot_values(),
                     status=status,
                 )
                 key = self._canonical_json({k: v for k, v in document.items() if k != "published_at"})
@@ -1054,6 +1138,7 @@ class ConfigurationServer(Node):
                             del self.node_registry[node_fq_name]
 
                 self.pending_node_notifications.clear()
+                self._refresh_boot_mismatches()
             if full_graph_scan:
                 self._release_parameter_clients(discovered_fq_names)
         finally:
@@ -2191,6 +2276,7 @@ class ConfigurationServer(Node):
         with self._state_lock:
             try:
                 status = self._require_tuning_store().status()
+                status["pending_boot_values"] = self._reported_pending_boot_values()
                 response.success = True
                 response.message = ""
                 response.session_json = self._canonical_json(
@@ -2548,7 +2634,7 @@ class ConfigurationServer(Node):
         del request
         with self._state_lock:
             response.pending_parameters_yaml = yaml.safe_dump(
-                self._pending_boot_values,
+                self._reported_pending_boot_values(),
                 sort_keys=True,
             )
             response.persisted_parameter_file = self.current_parameter_file
@@ -2563,6 +2649,19 @@ class ConfigurationServer(Node):
                 response.message = "Configuration server is not configured"
                 return response
             if not self._pending_boot_values:
+                if self._boot_mismatches:
+                    # Re-read the whole graph: a node started since holds the value.
+                    self.node_registry.clear()
+                    self.pending_node_notifications.update(self._get_node_fq_names())
+                    self.reconcile_nodes()
+                    if self._boot_mismatches:
+                        response.success = False
+                        response.message = (
+                            "running nodes hold other boot-only values than the active set: "
+                            + ", ".join(sorted(self._boot_mismatches))
+                        )
+                        response.activated_parameter_names = []
+                        return response
                 response.success = True
                 response.message = "No boot parameters are pending"
                 response.activated_parameter_names = []
