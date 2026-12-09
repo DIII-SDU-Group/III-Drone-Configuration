@@ -118,10 +118,6 @@ DYNAMIC_NAMES: dict[str, str] = {}
 # node receives a runtime change (e). In a tracked default they count as
 # declared only for the profiles listed.
 SCHEMA_ONLY = {
-    "/opti_track/pose_relay/*": (("opti_track",), (
-        "read as plain ROS parameters from the profile parameter file by the "
-        "opti_track_pose_relay service (a SystemServiceSpec, not a managed node)"
-    )),
     "/tf/drone_to_*": (("real", "opti_track"), (
         "read at launch from the profile parameter file by iii_drone_core tf.launch.py "
         "(static_transform_publisher arguments)"
@@ -209,30 +205,6 @@ KNOWN_FINDINGS: dict[str, str] = {
         "TODO(F7): no node of sim/hil declares the Core charger/gripper parameters (SIM runs the simulated node); keep them in the sim set as inert or drop them from it",
     "extra-default::sim::/payload/charger_gripper/status_timer_period_ms":
         "TODO(F7): no node of sim/hil declares the Core charger/gripper parameters (SIM runs the simulated node); keep them in the sim set as inert or drop them from it",
-    "extra-default::sim::/opti_track/pose_relay/body_alignment_pitch_deg":
-        "TODO(F8): pose relay parameters in the sim set; N19 removes them from the schema",
-    "extra-default::sim::/opti_track/pose_relay/body_alignment_roll_deg":
-        "TODO(F8): pose relay parameters in the sim set; N19 removes them from the schema",
-    "extra-default::sim::/opti_track/pose_relay/body_alignment_yaw_deg":
-        "TODO(F8): pose relay parameters in the sim set; N19 removes them from the schema",
-    "extra-default::sim::/opti_track/pose_relay/lab_ros_domain_id":
-        "TODO(F8): pose relay parameters in the sim set; N19 removes them from the schema",
-    "extra-default::sim::/opti_track/pose_relay/orientation_variance_rad2":
-        "TODO(F8): pose relay parameters in the sim set; N19 removes them from the schema",
-    "extra-default::sim::/opti_track/pose_relay/origin_latitude_deg":
-        "TODO(F8): pose relay parameters in the sim set; N19 removes them from the schema",
-    "extra-default::sim::/opti_track/pose_relay/origin_longitude_deg":
-        "TODO(F8): pose relay parameters in the sim set; N19 removes them from the schema",
-    "extra-default::sim::/opti_track/pose_relay/output_rate_hz":
-        "TODO(F8): pose relay parameters in the sim set; N19 removes them from the schema",
-    "extra-default::sim::/opti_track/pose_relay/position_variance_m2":
-        "TODO(F8): pose relay parameters in the sim set; N19 removes them from the schema",
-    "extra-default::sim::/opti_track/pose_relay/rigid_body_id":
-        "TODO(F8): pose relay parameters in the sim set; N19 removes them from the schema",
-    "extra-default::sim::/opti_track/pose_relay/send_origin":
-        "TODO(F8): pose relay parameters in the sim set; N19 removes them from the schema",
-    "extra-default::sim::/opti_track/pose_relay/stale_timeout_s":
-        "TODO(F8): pose relay parameters in the sim set; N19 removes them from the schema",
     "extra-default::real::/tf/sim/depth_cam_frame_id":
         "TODO(F9): SIM/HIL extrinsics in the real set, read by no real/opti_track launch; keep as inert or drop",
     "extra-default::real::/tf/sim/drone_to_cable_gripper":

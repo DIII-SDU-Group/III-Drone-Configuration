@@ -155,8 +155,10 @@ Active parameter-set resolution order:
 - `opti_track` shares the immutable `real` default and reconciles an independent
   writable selector for the reduced-mode OptiTrack lab profile (no cable,
   payload, or perception; PX4 takes its pose from motion capture through the
-  pose relay, configured by the boot-only `/opti_track/pose_relay/*`
-  parameters). `hil` shares the `sim` baseline and reconciles an independent
+  pose relay, a boot-level entity configured by host settings,
+  `III_OPTI_TRACK_*`, and its own calibration file, not by managed
+  parameters; the retired `/opti_track/pose_relay/*` parameters of a living
+  set go to a reconciliation shadow). `hil` shares the `sim` baseline and reconciles an independent
   writable selector for split-host bench operation.
 
 Tracked defaults are source-owned developer inputs. Normal live tuning remains
