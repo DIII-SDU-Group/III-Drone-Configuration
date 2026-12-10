@@ -96,8 +96,8 @@ def test_charger_gripper_boot_only_parameters_are_constant():
     for name in (
         "status_timer_period_ms",  # the status poll timer, built at configure
         "gripper_command_serial_period_ms",  # the serial gripper-command timer
-        "battery_voltage_avg_filter_size",  # moving-average windows
-        "charging_power_avg_filter_size",
+        "battery_voltage_average_frames",  # moving-average windows
+        "charging_power_average_frames",
     ):
         assert schema[f"/payload/charger_gripper/{name}"].constant, name
 

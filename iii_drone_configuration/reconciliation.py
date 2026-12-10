@@ -446,11 +446,22 @@ def _bound_value(expression: Any, candidates: Mapping[str, Any]) -> float | int:
         ast.USub,
         ast.UAdd,
         ast.Constant,
+        ast.Call,
+        ast.Name,
+        ast.Load,
     )
-    if any(not isinstance(node, allowed) for node in ast.walk(tree)):
-        raise ReconciliationError(f"numeric bound expression is unsafe: {expression}")
+    functions = {"min": min, "max": max}
+    for node in ast.walk(tree):
+        if not isinstance(node, allowed):
+            raise ReconciliationError(f"numeric bound expression is unsafe: {expression}")
+        if isinstance(node, ast.Name) and node.id not in functions:
+            raise ReconciliationError(f"numeric bound expression is unsafe: {expression}")
+        if isinstance(node, ast.Call) and (
+            not isinstance(node.func, ast.Name) or node.keywords or not node.args
+        ):
+            raise ReconciliationError(f"numeric bound expression is unsafe: {expression}")
     result = eval(
-        compile(tree, "<configuration-bound>", "eval"), {"__builtins__": {}}, {}
+        compile(tree, "<configuration-bound>", "eval"), {"__builtins__": {}}, dict(functions)
     )
     if not isinstance(result, (int, float)) or isinstance(result, bool):
         raise ReconciliationError("numeric bound did not produce a number")

@@ -47,20 +47,6 @@ bool IsExpressionString(const YAML::Node & node)
            value.find('*') != std::string::npos;
 }
 
-int OperatorPrecedence(char op)
-{
-    switch (op) {
-        case '+':
-        case '-':
-            return 1;
-        case '*':
-        case '/':
-            return 2;
-        default:
-            return -1;
-    }
-}
-
 double ApplyOperator(double lhs, double rhs, char op)
 {
     switch (op) {
@@ -78,21 +64,6 @@ double ApplyOperator(double lhs, double rhs, char op)
         default:
             throw std::runtime_error("Unsupported operator in schema expression");
     }
-}
-
-void ReduceTopOperation(std::stack<double> & values, std::stack<char> & ops)
-{
-    if (values.size() < 2 || ops.empty()) {
-        throw std::runtime_error("Invalid schema expression");
-    }
-
-    const double rhs = values.top();
-    values.pop();
-    const double lhs = values.top();
-    values.pop();
-    const char op = ops.top();
-    ops.pop();
-    values.push(ApplyOperator(lhs, rhs, op));
 }
 
 }  // namespace
@@ -404,65 +375,146 @@ double SchemaValidator::EvaluateExpression(
     const std::unordered_map<std::string, rclcpp::ParameterValue> & candidate_values
 )
 {
-    std::stack<double> values;
-    std::stack<char> operators;
+    // Recursive descent over: numbers, parameter references (a '/' followed
+    // by a path character starts one, as before), + - * /, unary minus,
+    // parentheses, and min(...) / max(...) with one or more arguments.
+    struct Parser {
+        const std::string & text;
+        const std::unordered_map<std::string, rclcpp::ParameterValue> & values;
+        std::size_t pos = 0;
 
-    std::size_t pos = 0;
-    while (pos < expression.size()) {
-        if (std::isspace(static_cast<unsigned char>(expression[pos]))) {
+        void Skip()
+        {
+            while (pos < text.size() && std::isspace(static_cast<unsigned char>(text[pos]))) {
+                ++pos;
+            }
+        }
+
+        bool AtReference() const
+        {
+            return pos + 1 < text.size() && text[pos] == '/' && IsParameterPathChar(text[pos + 1]);
+        }
+
+        double Expression()
+        {
+            double value = Term();
+            for (;;) {
+                Skip();
+                if (pos < text.size() && (text[pos] == '+' || text[pos] == '-')) {
+                    const char op = text[pos++];
+                    value = ApplyOperator(value, Term(), op);
+                } else {
+                    return value;
+                }
+            }
+        }
+
+        double Term()
+        {
+            double value = Factor();
+            for (;;) {
+                Skip();
+                if (pos < text.size() && text[pos] == '*') {
+                    ++pos;
+                    value = ApplyOperator(value, Factor(), '*');
+                } else if (pos < text.size() && text[pos] == '/' && !AtReference()) {
+                    ++pos;
+                    value = ApplyOperator(value, Factor(), '/');
+                } else {
+                    return value;
+                }
+            }
+        }
+
+        double Factor()
+        {
+            Skip();
+            if (pos >= text.size()) {
+                throw std::runtime_error("Invalid schema expression: " + text);
+            }
+            const char ch = text[pos];
+            if (ch == '(') {
+                ++pos;
+                const double value = Expression();
+                Expect(')');
+                return value;
+            }
+            if (ch == '-') {
+                ++pos;
+                return -Factor();
+            }
+            if (ch == '+') {
+                ++pos;
+                return Factor();
+            }
+            if (std::isdigit(static_cast<unsigned char>(ch)) || ch == '.') {
+                std::size_t end = pos + 1;
+                while (end < text.size() &&
+                       (std::isdigit(static_cast<unsigned char>(text[end])) || text[end] == '.')) {
+                    ++end;
+                }
+                const double value = std::stod(text.substr(pos, end - pos));
+                pos = end;
+                return value;
+            }
+            if (AtReference()) {
+                std::size_t end = pos + 1;
+                while (end < text.size() && IsParameterPathChar(text[end])) {
+                    ++end;
+                }
+                const std::string parameter_name = text.substr(pos, end - pos);
+                const auto it = values.find(parameter_name);
+                if (it == values.end()) {
+                    throw std::runtime_error("Parameter reference not found in expression: " + parameter_name);
+                }
+                pos = end;
+                return ParameterValueToDouble(it->second);
+            }
+            if (std::isalpha(static_cast<unsigned char>(ch))) {
+                std::size_t end = pos;
+                while (end < text.size() && std::isalpha(static_cast<unsigned char>(text[end]))) {
+                    ++end;
+                }
+                const std::string function = text.substr(pos, end - pos);
+                if (function != "min" && function != "max") {
+                    throw std::runtime_error("Unsupported function in schema expression: " + function);
+                }
+                pos = end;
+                Expect('(');
+                double value = Expression();
+                for (;;) {
+                    Skip();
+                    if (pos < text.size() && text[pos] == ',') {
+                        ++pos;
+                        const double argument = Expression();
+                        value = function == "min" ? std::min(value, argument) : std::max(value, argument);
+                    } else {
+                        break;
+                    }
+                }
+                Expect(')');
+                return value;
+            }
+            throw std::runtime_error("Unsupported token in schema expression: " + text.substr(pos, 1));
+        }
+
+        void Expect(char expected)
+        {
+            Skip();
+            if (pos >= text.size() || text[pos] != expected) {
+                throw std::runtime_error(std::string("Expected '") + expected + "' in schema expression: " + text);
+            }
             ++pos;
-            continue;
         }
+    };
 
-        const char ch = expression[pos];
-
-        if (std::isdigit(static_cast<unsigned char>(ch)) || ch == '.') {
-            std::size_t end = pos + 1;
-            while (end < expression.size() &&
-                   (std::isdigit(static_cast<unsigned char>(expression[end])) || expression[end] == '.')) {
-                ++end;
-            }
-            values.push(std::stod(expression.substr(pos, end - pos)));
-            pos = end;
-            continue;
-        }
-
-        if (ch == '/' && pos + 1 < expression.size() && IsParameterPathChar(expression[pos + 1])) {
-            std::size_t end = pos + 1;
-            while (end < expression.size() && IsParameterPathChar(expression[end])) {
-                ++end;
-            }
-            const std::string parameter_name = expression.substr(pos, end - pos);
-            const auto it = candidate_values.find(parameter_name);
-            if (it == candidate_values.end()) {
-                throw std::runtime_error("Parameter reference not found in expression: " + parameter_name);
-            }
-            values.push(ParameterValueToDouble(it->second));
-            pos = end;
-            continue;
-        }
-
-        if (ch == '+' || ch == '-' || ch == '*' || ch == '/') {
-            while (!operators.empty() && OperatorPrecedence(operators.top()) >= OperatorPrecedence(ch)) {
-                ReduceTopOperation(values, operators);
-            }
-            operators.push(ch);
-            ++pos;
-            continue;
-        }
-
-        throw std::runtime_error("Unsupported token in schema expression: " + expression.substr(pos, 1));
-    }
-
-    while (!operators.empty()) {
-        ReduceTopOperation(values, operators);
-    }
-
-    if (values.size() != 1) {
+    Parser parser{expression, candidate_values};
+    const double value = parser.Expression();
+    parser.Skip();
+    if (parser.pos != expression.size()) {
         throw std::runtime_error("Invalid schema expression: " + expression);
     }
-
-    return values.top();
+    return value;
 }
 
 double SchemaValidator::ParameterValueToDouble(const rclcpp::ParameterValue & value)

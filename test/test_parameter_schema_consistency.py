@@ -137,11 +137,6 @@ SCHEMA_ONLY = {
 # differs from it), so a parameter only one family's nodes use is inert in the
 # other family's set. Each pattern must still match such a parameter.
 FAMILY_INERT = {
-    "/payload/charger_gripper/*": (("sim",), (
-        "the charger/gripper driver (magnetic_charger_gripper) runs only in real; SIM runs "
-        "the simulated board (magnetic_charger_gripper_sim) with its own plain ROS "
-        "parameters, HIL none"
-    )),
     "/tf/sim/*": (("real",), (
         "SIM/HIL payload extrinsics: read at launch by tf_sim.launch.py (sim) and "
         "tf.launch.py (hil), never in real or opti_track"

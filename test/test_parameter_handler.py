@@ -101,7 +101,7 @@ def test_production_schema_file_loads_via_parameter_handler():
 
     managed_names = set(core.schema_parameter_names())
     assert "/control/maneuver_controller/landed_altitude_threshold" in managed_names
-    assert "/payload/charger_gripper/gripper_command_interface" in managed_names
+    assert "/payload/charger_gripper/command_interface" in managed_names
 
 
 def test_production_schema_defaults_validate():

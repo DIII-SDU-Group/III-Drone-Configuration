@@ -986,3 +986,23 @@ def test_startup_retires_the_cable_landing_controller_choice(
     assert shadow["entries"][
         "/control/maneuver_controller/cable_landing_controller_type"
     ]["value"] == "trajectory_generator"
+
+
+def test_numeric_bounds_support_min_and_max_and_refuse_other_calls():
+    # The charger/gripper board thresholds: each its own range and LOW <= HIGH.
+    from iii_drone_configuration.reconciliation import ReconciliationError, _bound_value, _validate_candidates
+
+    entries = {
+        "/b/high": {"type": "int", "value": 2120, "min": "max(1948, /b/low)", "max": 4095},
+        "/b/low": {"type": "int", "value": 2000, "min": 0, "max": "min(2148, /b/high)"},
+    }
+    assert _validate_candidates({"/b/high": 2120, "/b/low": 2000}, entries)[0]
+    assert _validate_candidates({"/b/high": 2148, "/b/low": 2148}, entries)[0]
+    ok, reasons = _validate_candidates({"/b/high": 2120, "/b/low": 2130}, entries)
+    assert not ok and any("/b/low" in reason for reason in reasons)
+    assert not _validate_candidates({"/b/high": 4000, "/b/low": 2149}, entries)[0]
+    assert not _validate_candidates({"/b/high": 1947, "/b/low": 100}, entries)[0]
+    assert _bound_value("-(1 + 2) * 2", {}) == -6
+    for unsafe in ("abs(-3)", "__import__('os')", "min(key=1)", "max()", "(lambda: 1)()"):
+        with pytest.raises(ReconciliationError):
+            _bound_value(unsafe, {})
