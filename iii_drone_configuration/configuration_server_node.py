@@ -314,6 +314,9 @@ class ConfigurationServer(Node):
         self._boot_default_snapshot_file_name: str = ""
         self._runtime_snapshot_file_name: Optional[str] = None
         self._pending_boot_values: dict[str, object] = {}
+        # Each parameter's declaring nodes as last seen (durable, see
+        # _serialize_declared_parameters); loaded on first use.
+        self._known_declarers: Optional[dict[str, list[str]]] = None
         # Boot-only values a running node holds otherwise than the server's
         # (and not pending a restart): reported as pending, since they are
         # not in force on that node. Observed by reconciliation.
@@ -1053,6 +1056,34 @@ class ConfigurationServer(Node):
             values[name] = rclpy.parameter.parameter_value_to_python(value)
         return values
 
+    def _running_parameter_nodes(self, node_fq_names: list[str]) -> list[str]:
+        """The nodes that run now: in the graph and with their parameter service.
+
+        A known declarer that does not (it stopped, or its host is not
+        active) is left out and forgotten; it is reconciled again when it
+        announces itself.
+        """
+        if not node_fq_names:
+            return []
+        try:
+            in_graph = set(self._get_node_fq_names())
+        except Exception:  # silent: an unreadable graph leaves the service check to decide
+            in_graph = None
+        running = []
+        for node_fq_name in node_fq_names:
+            present = in_graph is None or node_fq_name in in_graph
+            if present:
+                client = self._parameter_client(SetParameters, node_fq_name, "set_parameters")
+                present = client.wait_for_service(timeout_sec=0.5)
+            if present:
+                running.append(node_fq_name)
+                continue
+            self.node_registry.pop(node_fq_name, None)
+            self.get_logger().info(
+                f"{node_fq_name} is not running: its parameters are saved and taken when it starts"
+            )
+        return running
+
     def _call_set_parameter(
         self, node_fq_name: str, parameter_name: str, value: object
     ) -> tuple[bool, str]:
@@ -1476,6 +1507,11 @@ class ConfigurationServer(Node):
                     for node_fq_name in self._group_nodes_for_parameter(parameter_name)
                     if node_fq_name in self.node_registry
                 ]
+            # A declarer that is not running takes the value when it starts:
+            # a stopped stack, or a hosted node (the behavior tree's) whose
+            # host is not active. Its registry entry outlives it for a grace
+            # period; it is never a node that refuses the update.
+            target_nodes = self._running_parameter_nodes(target_nodes)
             if require_targets and not target_nodes:
                 return False, f"No running nodes currently declare '{parameter_name}'"
             if targets_out is not None:
@@ -1536,13 +1572,45 @@ class ConfigurationServer(Node):
             return self.parameter_handler.get_parameters_yaml_string()
 
     def _serialize_declared_parameters(self) -> str:
+        """Each parameter's declaring nodes: the live ones, else the ones last seen.
+
+        After a restart of this server the nodes register again over tens of
+        seconds; until then the nodes recorded in the durable state stand in,
+        so a client's view (the Runtime API's manifest, a GUI draft keyed on
+        it) never flips to a stand-in attribution and back.
+        """
         with self._state_lock:
-            grouped = {
+            live = {
                 parameter_name: sorted(self._group_nodes_for_parameter(parameter_name))
                 for parameter_name in sorted(self.server_values.keys())
                 if self._group_nodes_for_parameter(parameter_name)
             }
+            known = self._known_declarers_locked()
+            changed = {name: nodes for name, nodes in live.items() if known.get(name) != nodes}
+            if changed:
+                known.update(changed)
+                self._record_known_declarers_locked(known)
+            grouped = {
+                parameter_name: live.get(parameter_name) or known[parameter_name]
+                for parameter_name in sorted(self.server_values.keys())
+                if live.get(parameter_name) or known.get(parameter_name)
+            }
             return yaml.dump(grouped, sort_keys=False)
+
+    def _known_declarers_locked(self) -> dict[str, list[str]]:
+        if self._known_declarers is None:
+            store = self._tuning_store
+            self._known_declarers = store.known_declarers() if store is not None else {}
+        return self._known_declarers
+
+    def _record_known_declarers_locked(self, known: dict[str, list[str]]) -> None:
+        store = self._tuning_store
+        if store is None:
+            return
+        try:
+            store.record_declarers(known)
+        except Exception as exc:
+            self.get_logger().warning(f"Could not record the parameter declarers: {exc}")
 
     def _load_snapshot_values(self, file_name: str) -> dict[str, object]:
         reference = self._normalize_parameter_file_reference(

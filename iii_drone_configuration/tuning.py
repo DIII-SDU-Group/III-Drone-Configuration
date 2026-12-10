@@ -248,6 +248,32 @@ class TuningSessionStore:
         boot_id = value.get("boot_id")
         return boot_id if isinstance(boot_id, str) and boot_id else None
 
+    @property
+    def declarers_path(self) -> Path:
+        return self.root / "declarers.json"
+
+    def known_declarers(self) -> dict[str, list[str]]:
+        """The nodes last seen declaring each parameter ({} when none are recorded)."""
+        try:
+            value = _read_document(self.declarers_path, label="parameter declarers")
+        except TuningError:  # silent: none recorded yet; the live graph decides
+            return {}
+        declarers = value.get("declarers")
+        if not isinstance(declarers, dict):
+            return {}
+        return {
+            str(name): sorted(str(node) for node in nodes)
+            for name, nodes in declarers.items()
+            if isinstance(nodes, list) and nodes
+        }
+
+    def record_declarers(self, declarers: Mapping[str, Sequence[str]]) -> None:
+        _safe_directory(self.root, create=True)
+        _atomic_document(
+            self.declarers_path,
+            {"declarers": {name: sorted(nodes) for name, nodes in sorted(declarers.items())}},
+        )
+
     def record_boot_id(self, boot_id: str) -> None:
         _safe_directory(self.root, create=True)
         _atomic_document(self.boot_path, {"boot_id": _require_identity(boot_id, label="boot identity")})

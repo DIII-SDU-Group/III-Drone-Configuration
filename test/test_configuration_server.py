@@ -35,6 +35,9 @@ def configured_server(monkeypatch, tmp_path):
     # The tests give the server their own graph: forget the nodes of whatever
     # ROS graph it saw at its start.
     server.pending_node_notifications.clear()
+    # The tests' registered nodes are fakes without a graph presence: they run
+    # unless a test says otherwise (test_a_declarer_that_is_not_running_...).
+    monkeypatch.setattr(server, "_running_parameter_nodes", lambda nodes: list(nodes))
 
     yield server, tmp_path
 
@@ -1173,6 +1176,7 @@ def server_with_bool_array(monkeypatch, tmp_path):
     )
     assert server.initialized
     server.pending_node_notifications.clear()
+    monkeypatch.setattr(server, "_running_parameter_nodes", lambda nodes: list(nodes))
     yield server, tmp_path
     server.begin_shutdown()
     server.destroy_node()
@@ -2599,3 +2603,78 @@ def test_a_node_that_holds_another_boot_only_value_is_reported_pending(configure
     node["/control/immutable_name"] = "alpha"
     server.managed_node_notification_callback(SimpleNamespace(data="/control/late_node"))
     assert _service_pending(server) == {} and _session_pending(server) == {}
+
+
+
+def test_a_declarer_that_is_not_running_takes_the_value_when_it_starts(configured_server, monkeypatch):
+    # Workstation 2026-12-10 (E6): with the stack stopped, a value of the
+    # behavior tree (a node hosted by the mission executor, gone while its
+    # host is not active) aborted the batch: "rejected update: Service not
+    # available". A declarer that is not running is never a refusal.
+    server, _ = configured_server
+    monkeypatch.setattr(
+        server, "_running_parameter_nodes",
+        ConfigurationServer._running_parameter_nodes.__get__(server),
+    )
+    server.node_registry = {
+        "/node_a": ManagedNodeRecord("/node_a", ["/control/mode"], {"/control/mode": "auto"}),
+        "/mission/behavior_tree/behavior_tree": ManagedNodeRecord(
+            "/mission/behavior_tree/behavior_tree", ["/control/mode"], {"/control/mode": "auto"}),
+    }
+    # Only /node_a is in the graph; the hosted node left with its host.
+    monkeypatch.setattr(server, "_get_node_fq_names", lambda: ["/node_a"])
+
+    class _Client:
+        def wait_for_service(self, timeout_sec):
+            return True
+
+    monkeypatch.setattr(server, "_parameter_client", lambda *_args: _Client())
+    set_on = []
+    monkeypatch.setattr(server, "_call_set_parameter",
+                        lambda node, name, value: set_on.append(node) or (True, ""))
+    monkeypatch.setattr(server, "_call_get_parameters", lambda node, names: {"/control/mode": "manual"})
+    targets = []
+    success, message = server._apply_shared_parameter_update(
+        "/control/mode", "manual", require_targets=False, targets_out=targets)
+    assert success, message
+    assert set_on == ["/node_a"] and targets == ["/node_a"]
+    assert "/mission/behavior_tree/behavior_tree" not in server.node_registry
+
+    # Nothing running at all (a stopped stack): saved, set on no node.
+    monkeypatch.setattr(server, "_get_node_fq_names", lambda: [])
+    set_on.clear()
+    success, message = server._apply_shared_parameter_update(
+        "/control/mode", "auto", require_targets=False, targets_out=targets)
+    assert success, message
+    assert set_on == [] and targets == []
+
+
+def test_declared_nodes_survive_a_restart_of_the_server(configured_server):
+    # Workstation 2026-12-10 (E7): after a restart of the server the manifest
+    # attributed parameters to stand-in groups until the nodes re-registered,
+    # and an apply keyed on the earlier attribution was refused.
+    server, _ = configured_server
+    server.node_registry = {
+        "/node_b": ManagedNodeRecord("/node_b", ["/control/gains/p", "/control/mode"],
+                                     {"/control/gains/p": 1.5, "/control/mode": "auto"}),
+    }
+
+    def declared():
+        response = server.get_declared_parameters_callback(
+            SimpleNamespace(), SimpleNamespace(declared_parameters_yaml=""))
+        return yaml.safe_load(response.declared_parameters_yaml)
+
+    before = declared()
+    assert before["/control/mode"] == ["/node_b"]
+    # A restart: the registry starts empty and the recorded declarers are
+    # read again from the durable state.
+    server.node_registry = {}
+    server._known_declarers = None
+    assert declared() == before
+    # A node that registers replaces what was recorded for its parameters.
+    server.node_registry = {
+        "/node_c": ManagedNodeRecord("/node_c", ["/control/mode"], {"/control/mode": "auto"}),
+    }
+    after = declared()
+    assert after["/control/mode"] == ["/node_c"]
+    assert after["/control/gains/p"] == ["/node_b"]
