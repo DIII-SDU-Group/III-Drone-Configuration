@@ -2678,3 +2678,85 @@ def test_declared_nodes_survive_a_restart_of_the_server(configured_server):
     after = declared()
     assert after["/control/mode"] == ["/node_c"]
     assert after["/control/gains/p"] == ["/node_b"]
+
+
+class _RecordingLogger:
+    def __init__(self):
+        self.lines = []
+
+    def debug(self, text):
+        self.lines.append(("debug", text))
+
+    def info(self, text):
+        self.lines.append(("info", text))
+
+    def warn(self, text):
+        self.lines.append(("warn", text))
+
+    warning = warn
+
+    def error(self, text):
+        self.lines.append(("error", text))
+
+
+def _reconcile_with_unreadable_node(server, monkeypatch, readable_at):
+    """One node whose parameter reads fail until `readable_at` (monotonic s)."""
+    logger = _RecordingLogger()
+    clock = {"now": 100.0}
+    monkeypatch.setattr(
+        "iii_drone_configuration.configuration_server_node.time.monotonic",
+        lambda: clock["now"],
+    )
+    monkeypatch.setattr(server, "get_logger", lambda: logger)
+    monkeypatch.setattr(
+        server, "_get_node_fq_names", lambda: ["/node_a", server.get_fully_qualified_name()]
+    )
+    monkeypatch.setattr(server, "_call_list_parameters", lambda _: ["/control/mode"])
+    monkeypatch.setattr(
+        server,
+        "_call_get_parameters",
+        lambda *_: None
+        if clock["now"] < readable_at
+        else {"/control/mode": server.server_values["/control/mode"]},
+    )
+    monkeypatch.setattr(server, "_call_set_parameter", lambda *_: (True, ""))
+
+    def at(seconds):
+        clock["now"] = seconds
+        server.reconcile_nodes()
+        return [line for line in logger.lines if "node_a" in line[1]]
+
+    return at
+
+
+def test_server_reconcile_a_node_not_ready_on_one_pass_is_not_a_warning(
+    configured_server, monkeypatch
+):
+    # W7 early pass 2, soak: during a boot the server warned "could not read
+    # the managed parameters of /mission/mission_executor/mission_executor"
+    # for one pass while that node was still starting.
+    server, _ = configured_server
+    at = _reconcile_with_unreadable_node(server, monkeypatch, readable_at=115.0)
+    at(100.0)
+    at(110.0)
+    lines = at(120.0)
+    assert [level for level, _ in lines] == ["debug"]  # once per text, no warning, no "recovered"
+    assert "/node_a" in server.node_registry
+
+
+def test_server_reconcile_a_node_unreadable_past_the_grace_is_a_warning(
+    configured_server, monkeypatch
+):
+    server, _ = configured_server
+    at = _reconcile_with_unreadable_node(server, monkeypatch, readable_at=200.0)
+    at(100.0)
+    at(110.0)
+    at(120.0)
+    lines = at(130.0)
+    assert [level for level, _ in lines] == ["debug", "warn"]
+    assert "failing for 30 s" in lines[-1][1]
+    lines = at(140.0)
+    assert [level for level, _ in lines] == ["debug", "warn"]  # not repeated
+    lines = at(200.0)
+    assert [level for level, _ in lines] == ["debug", "warn", "info"]
+    assert "recovered" in lines[-1][1]

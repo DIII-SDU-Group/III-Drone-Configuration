@@ -245,6 +245,10 @@ class ConfigurationServer(Node):
     # every node in the graph (list_parameters on each, incl. workstation and
     # TF helper nodes) runs at this period instead of every tick.
     _FULL_GRAPH_SCAN_PERIOD_SEC = 10.0
+    # A node whose parameters cannot be read is usually still starting (its
+    # parameter services are not up yet during a boot): a WARN only when that
+    # persists this long, retried at each pass meanwhile.
+    _SYNC_READ_GRACE_SEC = 30.0
     _PARAMETER_READBACK_ATTEMPTS = 3
     _PARAMETER_READBACK_RETRY_SEC = 0.1
 
@@ -303,6 +307,7 @@ class ConfigurationServer(Node):
         self._last_full_graph_scan_monotonic = float("-inf")
         # Reconciliation failures reported (deduplicated): (node, parameter, kind) -> text.
         self._sync_failures_reported: dict[tuple[str, str, str], str] = {}
+        self._sync_failures_first_seen: dict[tuple[str, str, str], float] = {}
         # Set once the process is stopping: in-flight reconcile passes and
         # parameter-service waits end instead of using destroyed handles.
         self._shutdown_requested = threading.Event()
@@ -1135,12 +1140,25 @@ class ConfigurationServer(Node):
 
         reported = self._sync_failures_reported
         if failure is None:
+            self._sync_failures_first_seen.pop(key, None)
             if reported.pop(key, None) is not None:
                 node, parameter, _ = key
                 subject = f"{node} {parameter}".strip()
                 self.get_logger().info(f"synchronization of {subject} recovered")
             return
         if reported.get(key) == failure:
+            return
+        if key[2] == "read":
+            now = time.monotonic()
+            first_seen = self._sync_failures_first_seen.setdefault(key, now)
+            if now - first_seen < self._SYNC_READ_GRACE_SEC:
+                if first_seen == now:
+                    self.get_logger().debug(
+                        f"{failure} (retried; a warning if it persists {self._SYNC_READ_GRACE_SEC:.0f} s)"
+                    )
+                return
+            reported[key] = failure
+            self.get_logger().warn(f"{failure} (failing for {now - first_seen:.0f} s)")
             return
         reported[key] = failure
         self.get_logger().warn(failure)
