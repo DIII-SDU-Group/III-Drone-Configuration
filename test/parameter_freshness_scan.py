@@ -69,7 +69,10 @@ import yaml
 # Configuration of the scan
 ###############################################################################
 
-PACKAGE_GLOBS = ("src/III-Drone-*", "tools/III-Drone-*")
+# The III packages, and the public charger/gripper driver whose plain ROS
+# parameters (absolute names under /payload/charger_gripper/) the
+# configuration server manages like any managed node's.
+PACKAGE_GLOBS = ("src/III-Drone-*", "tools/III-Drone-*", "src/magnetic-charger-gripper-ros2")
 
 SKIPPED_DIRECTORY_NAMES = {
     ".git", "build", "install", "log", "node_modules", "__pycache__",
@@ -2528,6 +2531,9 @@ class PyInventory:
     def type_of(node: Optional[ast.AST]) -> Optional[str]:
         if node is None:
             return None
+        if isinstance(node, ast.Constant) and not isinstance(node.value, (bytes, type(None))):
+            # A plain ROS parameter declared with its default value.
+            return {bool: "bool", int: "int", float: "float", str: "string"}.get(type(node.value))
         text = ast.unparse(node)
         m = re.search(r"(?:Type\.|\b)(BOOL|INTEGER|DOUBLE|STRING|BYTE_ARRAY|BOOL_ARRAY|INTEGER_ARRAY|DOUBLE_ARRAY|STRING_ARRAY)\b", text)
         return PY_PARAMETER_TYPES.get(m.group(1)) if m else None
@@ -2559,6 +2565,13 @@ class PyInventory:
             if callee == "declare_parameter" and PY_CONFIG_RECEIVER_RE.search(receiver) and call.args:
                 self._add(call, "declare", call.args[0], call.args[1] if len(call.args) > 1 else None, fn_params)
                 continue
+            if callee == "declare_parameter" and isinstance(func, ast.Attribute) and call.args:
+                # A plain ROS parameter with an absolute (managed) name, declared
+                # with its default value (the charger/gripper driver).
+                names, slot = self.resolve(call.args[0], fn_params)
+                if not slot and any(n.startswith("/") for n in names):
+                    self._add(call, "declare", call.args[0], call.args[1] if len(call.args) > 1 else None, fn_params)
+                    continue
             if callee == "declare_parameters" and PY_CONFIG_RECEIVER_RE.search(receiver) and len(call.args) >= 2:
                 names, types = call.args[0], call.args[1]
                 if isinstance(names, (ast.List, ast.Tuple)) and isinstance(types, (ast.List, ast.Tuple)) and len(names.elts) == len(types.elts):

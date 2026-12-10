@@ -77,8 +77,9 @@ NODE_SOURCES = {
     "/perception/pl_mapper/pl_mapper": (
         "src/III-Drone-Core/src/perception/pl_mapper_node/",
     ),
+    # The public charger/gripper driver: plain ROS parameters with absolute names.
     "/payload/charger_gripper/charger_gripper": (
-        "src/III-Drone-Core/scripts/payload/charger_gripper_node/",
+        "src/magnetic-charger-gripper-ros2/magnetic_charger_gripper/magnetic_charger_gripper/",
     ),
     "/drone_frame_broadcaster/drone_frame_broadcaster": (
         "src/III-Drone-Core/src/utils/drone_frame_broadcaster_node/",
@@ -137,8 +138,9 @@ SCHEMA_ONLY = {
 # other family's set. Each pattern must still match such a parameter.
 FAMILY_INERT = {
     "/payload/charger_gripper/*": (("sim",), (
-        "the Core charger/gripper node runs only in real; SIM runs the simulated "
-        "charger/gripper (Simulation) with its own plain ROS parameters, HIL none"
+        "the charger/gripper driver (magnetic_charger_gripper) runs only in real; SIM runs "
+        "the simulated board (magnetic_charger_gripper_sim) with its own plain ROS "
+        "parameters, HIL none"
     )),
     "/tf/sim/*": (("real",), (
         "SIM/HIL payload extrinsics: read at launch by tf_sim.launch.py (sim) and "
