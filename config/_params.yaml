@@ -4,7 +4,6 @@ perception:
       canny_low_threshold: 50
       canny_ratio: 4
       canny_kernel_size: 3
-      n_lines_include: 8
 
   pl_dir_computer:
     ros__parameters:
@@ -62,7 +61,6 @@ control:
       target_cable_safety_margin_max_euc_acceleration: 2.
       target_cable_safety_margin_max_yaw_distance: 0.314159265
       target_cable_safety_margin_max_yaw_velocity: 1.570796327
-      target_cable_set_point_truncate_distance_threshold: 0.25
       landed_on_powerline_non_offboard_max_euc_distance: 0.1
       always_hover_in_offboard: false
       on_cable_control_mode: "position" # "thrust" or "position"
@@ -87,64 +85,7 @@ control:
       cartesian_PID_Ki: 0.2
       cartesian_PID_Kd: 0.2
       cartesian_PID_integral_reset_error_threshold: 0.05
-      MPC_N: 10
-      MPC_use_state_feedback: false
       direct_target_setpoint_dist_threshold: 0.05
-      cable_landing_target_upwards_velocity: 0.5
-      position_MPC_vx_max: 0.5
-      position_MPC_vy_max: 0.5
-      position_MPC_vz_max: 0.5
-      position_MPC_ax_max: 0.25
-      position_MPC_ay_max: 0.25
-      position_MPC_az_max: 0.25
-      position_MPC_wx: 1.0
-      position_MPC_wy: 1.0
-      position_MPC_wz: 1.0
-      position_MPC_wvx: 1.0
-      position_MPC_wvy: 1.0
-      position_MPC_wvz: 1.0
-      position_MPC_wax: 0.1
-      position_MPC_way: 0.1
-      position_MPC_waz: 0.1
-      position_MPC_wjx: 0.1
-      position_MPC_wjy: 0.1
-      position_MPC_wjz: 0.1
-      cable_landing_MPC_vx_max: 0.2
-      cable_landing_MPC_vy_max: 0.2
-      cable_landing_MPC_vz_max: 0.2
-      cable_landing_MPC_ax_max: 0.2
-      cable_landing_MPC_ay_max: 0.2
-      cable_landing_MPC_az_max: 0.2
-      cable_landing_MPC_wx: 15.
-      cable_landing_MPC_wy: 15.
-      cable_landing_MPC_wz: 5.
-      cable_landing_MPC_wvx: 2.
-      cable_landing_MPC_wvy: 2.
-      cable_landing_MPC_wvz: 1.
-      cable_landing_MPC_wax: 0.01
-      cable_landing_MPC_way: 0.01
-      cable_landing_MPC_waz: 0.01
-      cable_landing_MPC_wjx: 0.1
-      cable_landing_MPC_wjy: 0.1
-      cable_landing_MPC_wjz: 0.1
-      cable_takeoff_MPC_vx_max: 2.
-      cable_takeoff_MPC_vy_max: 2.
-      cable_takeoff_MPC_vz_max: 2.
-      cable_takeoff_MPC_ax_max: 1.
-      cable_takeoff_MPC_ay_max: 1.
-      cable_takeoff_MPC_az_max: 1.
-      cable_takeoff_MPC_wx: 1.
-      cable_takeoff_MPC_wy: 1.
-      cable_takeoff_MPC_wz: 10.
-      cable_takeoff_MPC_wvx: 1.
-      cable_takeoff_MPC_wvy: 1.
-      cable_takeoff_MPC_wvz: 1.
-      cable_takeoff_MPC_wax: 0.01
-      cable_takeoff_MPC_way: 0.01
-      cable_takeoff_MPC_waz: 0.01
-      cable_takeoff_MPC_wjx: 0.1
-      cable_takeoff_MPC_wjy: 0.1
-      cable_takeoff_MPC_wjz: 0.1
 
 payload:
   charger_gripper:
@@ -153,8 +94,6 @@ payload:
       gripper_command_interface: "gpio"
       gripper_open_command: 0x00
       gripper_close_command: 0x01
-      gripper_command_complete_poll_interval_ms: 100
-      gripper_command_complete_timeout_ms: 1000
       charger_gripper_serial_port: "/dev/ttyUSB0"
       charger_gripper_serial_baudrate: 115200
       charger_gripper_serial_timeout: 0.1
@@ -175,9 +114,6 @@ payload:
       charging_power_avg_filter_size: 10
 
 mission:
-  rosbag_recorder:
-    ros__parameters:
-      artifact_root: /tmp/iii_drone/rosbags
   continuous_mission_orchestrator:
     ros__parameters:
       under_cable_target_distance: 1.5

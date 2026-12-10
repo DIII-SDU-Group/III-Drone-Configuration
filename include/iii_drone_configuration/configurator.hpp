@@ -8,6 +8,8 @@
 #include <rcl_interfaces/msg/set_parameters_result.hpp>
 #include <std_msgs/msg/string.hpp>
 
+#include <atomic>
+#include <cstdint>
 #include <memory>
 #include <shared_mutex>
 #include <string>
@@ -61,6 +63,19 @@ public:
 
     void validate() const;
 
+    /**
+     * @brief Parameter-freshness report of this node as JSON.
+     *
+     * For every parameter this Configurator declared: whether the schema marks
+     * it constant, how often and how long ago it was read (through
+     * GetParameter(s) or a Configuration view), and whether it was read again
+     * after its last change. Summary lists: stale_after_change (runtime-editable,
+     * changed and not read since), read_once (runtime-editable, read exactly once
+     * since configure) and never_read. The node serves it on
+     * ~/parameter_read_report (std_srvs/srv/Trigger, JSON in message).
+     */
+    std::string ReadReportJson() const;
+
     using SharedPtr = std::shared_ptr<Configurator>;
 
 private:
@@ -85,6 +100,30 @@ private:
     std::string schema_file_path_;
 
     bool managed_node_announced_ = false;
+
+    // Read tracking (docs/configuration-system.md, "Parameter freshness"). The
+    // map's structure changes only under the unique parameters_mutex_; a read
+    // updates a record's atomics under the shared lock.
+    struct ReadRecord {
+        bool constant = false;
+        std::atomic<std::int64_t> last_read_ns{0};
+        std::atomic<std::uint64_t> read_count{0};
+        std::atomic<std::int64_t> last_change_ns{0};
+        std::atomic<std::uint64_t> change_count{0};
+        std::atomic<std::uint64_t> reads_at_change{0};
+    };
+
+    std::unordered_map<std::string, std::unique_ptr<ReadRecord>> read_records_;
+
+    std::int64_t created_ns_ = 0;
+
+    rclcpp::node_interfaces::PostSetParametersCallbackHandle::SharedPtr post_set_parameters_callback_handle_;
+
+    rclcpp::ServiceBase::SharedPtr read_report_service_;
+
+    void recordReadLocked(const std::string & parameter_full_name) const;
+
+    void postSetParametersCallback(const std::vector<rclcpp::Parameter> & parameters);
 
     void declareParameters(
         const std::vector<std::string> & parameter_full_names,

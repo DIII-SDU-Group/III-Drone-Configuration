@@ -24,9 +24,6 @@ set(III_DRONE_CONFIGURATION_INCLUDE_DIRS
   "${PROJECT_SOURCE_DIR}/include/"
 )
 
-include_directories(src/matlab_MPC_5Hz_hp10)
-link_directories(src/matlab_MPC_5Hz_hp10)
-
 # find dependencies
 find_package(ament_cmake REQUIRED)
 find_package(ament_cmake_python REQUIRED)
@@ -36,6 +33,7 @@ find_package(rclcpp_lifecycle REQUIRED)
 find_package(rcl_interfaces REQUIRED)
 find_package(rclpy REQUIRED)
 find_package(std_msgs REQUIRED)
+find_package(std_srvs REQUIRED)
 find_package(builtin_interfaces REQUIRED)
 find_package(iii_drone_interfaces REQUIRED)
 find_package(Python3 REQUIRED COMPONENTS Interpreter Development)
@@ -138,6 +136,7 @@ ament_target_dependencies(iii_drone_configuration_lib
   rclcpp_lifecycle
   rcl_interfaces
   std_msgs
+  std_srvs
   iii_drone_interfaces
 )
 
@@ -150,6 +149,14 @@ pybind11_add_module(_native MODULE
 set_target_properties(_native PROPERTIES
   LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}"
 )
+if(CMAKE_CROSSCOMPILING)
+  # FindPython runs the build-host interpreter, whose EXT_SUFFIX names x86_64.
+  # The module itself is linked for the aircraft, so give it the target CPython
+  # ABI suffix explicitly or Python on ARM64 will silently ignore it.
+  set_target_properties(_native PROPERTIES
+    SUFFIX ".cpython-312-aarch64-linux-gnu.so"
+  )
+endif()
 target_link_libraries(_native
   PRIVATE
   iii_drone_configuration_lib
@@ -204,6 +211,7 @@ set(python_programs
 set(python_entrypoint_wrappers
   "${PROJECT_SOURCE_DIR}/scripts/configuration_server"
   "${PROJECT_SOURCE_DIR}/scripts/configuration_client"
+  "${PROJECT_SOURCE_DIR}/scripts/parameter_read_report"
 )
 
 install(
@@ -215,6 +223,58 @@ install(
 install(
   DIRECTORY config/
   DESTINATION share/${PROJECT_NAME}/config
+  PATTERN "configuration_contract" EXCLUDE
+)
+
+# Capture the immutable configuration contract at CMake configure time.  This is
+# intentionally staged through the build tree so --symlink-install points at a
+# built artifact rather than directly at editable workspace source files.
+set(III_CONFIGURATION_CONTRACT_BUILD_DIR
+  "${CMAKE_CURRENT_BINARY_DIR}/configuration_contract"
+)
+file(MAKE_DIRECTORY
+  "${III_CONFIGURATION_CONTRACT_BUILD_DIR}/schema"
+  "${III_CONFIGURATION_CONTRACT_BUILD_DIR}/tracked_defaults/real"
+  "${III_CONFIGURATION_CONTRACT_BUILD_DIR}/tracked_defaults/sim"
+)
+configure_file(
+  "${PROJECT_SOURCE_DIR}/config/configuration_contract/package-manifest.json"
+  "${III_CONFIGURATION_CONTRACT_BUILD_DIR}/package-manifest.json"
+  COPYONLY
+)
+configure_file(
+  "${PROJECT_SOURCE_DIR}/config/configuration_contract/configuration-package.schema.json"
+  "${III_CONFIGURATION_CONTRACT_BUILD_DIR}/configuration-package.schema.json"
+  COPYONLY
+)
+configure_file(
+  "${PROJECT_SOURCE_DIR}/config/configuration_contract/profiles.json"
+  "${III_CONFIGURATION_CONTRACT_BUILD_DIR}/profiles.json"
+  COPYONLY
+)
+configure_file(
+  "${PROJECT_SOURCE_DIR}/config/configuration_contract/migrations.json"
+  "${III_CONFIGURATION_CONTRACT_BUILD_DIR}/migrations.json"
+  COPYONLY
+)
+configure_file(
+  "${PROJECT_SOURCE_DIR}/config/parameters/parameter_manifest.yaml"
+  "${III_CONFIGURATION_CONTRACT_BUILD_DIR}/schema/parameter_manifest.yaml"
+  COPYONLY
+)
+configure_file(
+  "${PROJECT_SOURCE_DIR}/config/parameter_sets/real/tracked/default.yaml"
+  "${III_CONFIGURATION_CONTRACT_BUILD_DIR}/tracked_defaults/real/default.yaml"
+  COPYONLY
+)
+configure_file(
+  "${PROJECT_SOURCE_DIR}/config/parameter_sets/sim/tracked/default.yaml"
+  "${III_CONFIGURATION_CONTRACT_BUILD_DIR}/tracked_defaults/sim/default.yaml"
+  COPYONLY
+)
+install(
+  DIRECTORY "${III_CONFIGURATION_CONTRACT_BUILD_DIR}/"
+  DESTINATION share/${PROJECT_NAME}/configuration_contract
 )
 
 if(BUILD_TESTING)
@@ -252,13 +312,15 @@ if(BUILD_TESTING)
   target_link_libraries(test_configuration iii_drone_configuration_lib)
   ament_target_dependencies(test_configuration rclcpp)
 
+  # Run in a coordinated ROS domain instead of the inherited one (the
+  # devcontainer exports ROS_DOMAIN_ID=0), never a live SIM/HIL domain.
   ament_add_gtest(test_configurator
     "${PROJECT_SOURCE_DIR}/test/test_configurator.cpp"
+    RUNNER "${PROJECT_SOURCE_DIR}/test/ros_domain_isolated_runner.py"
   )
   target_link_libraries(test_configurator iii_drone_configuration_lib)
   target_compile_definitions(test_configurator PRIVATE
     TEST_SCHEMA_FILE="${III_DRONE_CONFIGURATION_TEST_SCHEMA_FILE}"
-    PRODUCTION_SCHEMA_FILE="${III_DRONE_CONFIGURATION_PRODUCTION_SCHEMA_FILE}"
   )
   ament_target_dependencies(test_configurator rclcpp rclcpp_lifecycle)
 
@@ -287,6 +349,26 @@ if(BUILD_TESTING)
       PYTHONPATH=${PROJECT_SOURCE_DIR}:${CMAKE_CURRENT_BINARY_DIR}:$ENV{PYTHONPATH}
   )
 
+  # The workspace logging lint (docs/logging-conventions.md).
+  ament_add_pytest_test(
+    test_python_logging_lint
+    "${PROJECT_SOURCE_DIR}/test/test_logging_lint.py"
+  )
+
+  ament_add_pytest_test(
+    test_python_installed_contracts
+    "${PROJECT_SOURCE_DIR}/test/test_installed_contracts.py"
+    APPEND_ENV
+      PYTHONPATH=${PROJECT_SOURCE_DIR}:${CMAKE_CURRENT_BINARY_DIR}:$ENV{PYTHONPATH}
+  )
+
+  ament_add_pytest_test(
+    test_python_opti_track_pose_relay_parameters
+    "${PROJECT_SOURCE_DIR}/test/test_opti_track_pose_relay_parameters.py"
+    APPEND_ENV
+      PYTHONPATH=${PROJECT_SOURCE_DIR}:${CMAKE_CURRENT_BINARY_DIR}:$ENV{PYTHONPATH}
+  )
+
   ament_add_pytest_test(
     test_python_configuration
     "${PROJECT_SOURCE_DIR}/test/test_python_configuration.py"
@@ -308,6 +390,10 @@ if(BUILD_TESTING)
   ament_add_pytest_test(
     test_python_configuration_server
     "${PROJECT_SOURCE_DIR}/test/test_configuration_server.py"
+    # The server is a live node from its construction: a coordinated domain
+    # keeps it off the graph of a stack (and of a concurrent test run) on the
+    # same host. A fixed domain was shared by every worktree's run.
+    RUNNER "${PROJECT_SOURCE_DIR}/test/ros_domain_isolated_runner.py"
     TIMEOUT 120
     APPEND_ENV
       PYTHONPATH=${PROJECT_SOURCE_DIR}:${CMAKE_CURRENT_BINARY_DIR}:$ENV{PYTHONPATH}
@@ -316,14 +402,100 @@ if(BUILD_TESTING)
   ament_add_pytest_test(
     test_python_configuration_e2e
     "${PROJECT_SOURCE_DIR}/test/test_configuration_e2e.py"
+    RUNNER "${PROJECT_SOURCE_DIR}/test/ros_domain_isolated_runner.py"
     APPEND_ENV
       PYTHONPATH=${PROJECT_SOURCE_DIR}:${CMAKE_CURRENT_BINARY_DIR}:$ENV{PYTHONPATH}
     ENV
-      ROS_DOMAIN_ID=221
+      III_CONFIGURATOR_MANAGED_TEST_NODE=${CMAKE_CURRENT_BINARY_DIR}/configurator_managed_test_node
   )
 
   ament_add_pytest_test(
     test_python_install_layout
     "${PROJECT_SOURCE_DIR}/test/test_install_layout.py"
+  )
+
+  ament_add_pytest_test(
+    test_python_reconciliation
+    "${PROJECT_SOURCE_DIR}/test/test_reconciliation.py"
+    APPEND_ENV
+      PYTHONPATH=${PROJECT_SOURCE_DIR}:${CMAKE_CURRENT_BINARY_DIR}:$ENV{PYTHONPATH}
+  )
+
+  ament_add_pytest_test(
+    test_python_tuning
+    "${PROJECT_SOURCE_DIR}/test/test_tuning.py"
+    APPEND_ENV
+      PYTHONPATH=${PROJECT_SOURCE_DIR}:${CMAKE_CURRENT_BINARY_DIR}:$ENV{PYTHONPATH}
+  )
+
+  # Runtime parameter-freshness probe (real ROS) in a coordinated domain.
+  ament_add_pytest_test(
+    test_python_parameter_read_tracking
+    "${PROJECT_SOURCE_DIR}/test/test_parameter_read_tracking.py"
+    RUNNER "${PROJECT_SOURCE_DIR}/test/ros_domain_isolated_runner.py"
+    TIMEOUT 120
+    APPEND_ENV
+      PYTHONPATH=${PROJECT_SOURCE_DIR}:${CMAKE_CURRENT_BINARY_DIR}:$ENV{PYTHONPATH}
+    ENV
+      III_CONFIGURATOR_MANAGED_TEST_NODE=${CMAKE_CURRENT_BINARY_DIR}/configurator_managed_test_node
+  )
+
+  # Static parameter-freshness scan of every III package's managed nodes.
+  ament_add_pytest_test(
+    test_python_parameter_freshness_static
+    "${PROJECT_SOURCE_DIR}/test/test_parameter_freshness_static.py"
+    TIMEOUT 180
+    APPEND_ENV
+      PYTHONPATH=${PROJECT_SOURCE_DIR}:${CMAKE_CURRENT_BINARY_DIR}:$ENV{PYTHONPATH}
+  )
+
+  # Managed-parameter use in code against the schema, the tracked defaults and
+  # the system specification's managed nodes (same workspace scan).
+  ament_add_pytest_test(
+    test_python_parameter_schema_consistency
+    "${PROJECT_SOURCE_DIR}/test/test_parameter_schema_consistency.py"
+    TIMEOUT 180
+    APPEND_ENV
+      PYTHONPATH=${PROJECT_SOURCE_DIR}:${CMAKE_CURRENT_BINARY_DIR}:$ENV{PYTHONPATH}
+  )
+
+  ament_add_pytest_test(
+    test_python_cable_takeoff_pose_contract
+    "${PROJECT_SOURCE_DIR}/test/test_cable_takeoff_pose_contract.py"
+    APPEND_ENV
+      PYTHONPATH=${PROJECT_SOURCE_DIR}:${CMAKE_CURRENT_BINARY_DIR}:$ENV{PYTHONPATH}
+  )
+
+  # The server holds arming around every write. It builds live configuration
+  # servers, so it runs in a coordinated domain of its own.
+  ament_add_pytest_test(
+    test_python_configuration_arming_holds
+    "${PROJECT_SOURCE_DIR}/test/test_configuration_arming_holds.py"
+    RUNNER "${PROJECT_SOURCE_DIR}/test/ros_domain_isolated_runner.py"
+    TIMEOUT 180
+    APPEND_ENV
+      PYTHONPATH=${PROJECT_SOURCE_DIR}:${CMAKE_CURRENT_BINARY_DIR}:$ENV{PYTHONPATH}
+  )
+
+  ament_add_pytest_test(
+    test_python_flight_record_feed
+    "${PROJECT_SOURCE_DIR}/test/test_flight_record_feed.py"
+    APPEND_ENV
+      PYTHONPATH=${PROJECT_SOURCE_DIR}:${CMAKE_CURRENT_BINARY_DIR}:$ENV{PYTHONPATH}
+  )
+
+  # The conftest's guard against writes into the live configuration roots.
+  ament_add_pytest_test(
+    test_python_live_root_guard
+    "${PROJECT_SOURCE_DIR}/test/test_live_root_guard.py"
+    APPEND_ENV
+      PYTHONPATH=${PROJECT_SOURCE_DIR}:${CMAKE_CURRENT_BINARY_DIR}:$ENV{PYTHONPATH}
+  )
+
+  ament_add_pytest_test(
+    test_python_worktree_roots
+    "${PROJECT_SOURCE_DIR}/test/test_worktree_roots.py"
+    APPEND_ENV
+      PYTHONPATH=${PROJECT_SOURCE_DIR}:${CMAKE_CURRENT_BINARY_DIR}:$ENV{PYTHONPATH}
   )
 endif()

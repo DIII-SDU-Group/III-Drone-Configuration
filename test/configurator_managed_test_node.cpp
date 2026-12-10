@@ -23,7 +23,7 @@ void SignalHandler(int)
 }
 
 template <typename NodeT>
-int RunNode(const std::string & node_name)
+int RunNode(const std::string & node_name, bool freshness_probe)
 {
     auto node = std::make_shared<NodeT>(node_name);
     auto configurator = std::make_shared<Configurator<NodeT>>(node.get(), node_name);
@@ -43,6 +43,19 @@ int RunNode(const std::string & node_name)
         }
     );
     configurator->validate();
+
+    // Freshness probe target (test_parameter_read_tracking.py): /control/gains/p
+    // is read at every use (10 Hz), /control/gains/i only once at start.
+    rclcpp::TimerBase::SharedPtr fresh_reader;
+    double gain_i_read_once = 0.0;
+    if (freshness_probe) {
+        gain_i_read_once = configurator->GetParameter("/control/gains/i").as_double();
+        fresh_reader = node->create_wall_timer(
+            std::chrono::milliseconds(100),
+            [configurator]() { (void)configurator->GetParameter("/control/gains/p").as_double(); }
+        );
+    }
+    (void)gain_i_read_once;
 
     rclcpp::executors::SingleThreadedExecutor executor;
     executor.add_node(node->get_node_base_interface());
@@ -75,9 +88,11 @@ int main(int argc, char ** argv)
         node_name = argv[2];
     }
 
+    const bool freshness_probe = argc > 3 && std::string(argv[3]) == "freshness";
+
     const int result = node_type == "lifecycle"
-        ? RunNode<rclcpp_lifecycle::LifecycleNode>(node_name)
-        : RunNode<rclcpp::Node>(node_name);
+        ? RunNode<rclcpp_lifecycle::LifecycleNode>(node_name, freshness_probe)
+        : RunNode<rclcpp::Node>(node_name, freshness_probe);
 
     if (rclcpp::ok()) {
         rclcpp::shutdown();

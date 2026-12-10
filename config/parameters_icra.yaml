@@ -19,9 +19,6 @@ perception:
     canny_kernel_size:
       type: "int"
       value: 3
-    n_lines_include: 
-      type: "int"
-      value: 8
 
   pl_dir_computer:
     kf_r: 
@@ -233,11 +230,6 @@ control:
       value: 1.570796327
       min: 0.1
       max: 10.0
-    target_cable_set_point_truncate_distance_threshold:
-      type: "float"
-      value: 0.15
-      min: 0.1
-      max: 1.0
     landed_on_powerline_non_offboard_max_euc_distance:
       type: "float"
       value: 0.1
@@ -349,259 +341,11 @@ control:
       value: 0.05
       min: 0.01
       max: 0.5
-    MPC_N:
-      type: "int"
-      value: 10
-      min: 1
-      max: 100
-      constant: true
-    MPC_use_state_feedback:
-      type: "bool"
-      value: false
     direct_target_setpoint_dist_threshold:
       type: "float"
       value: 0.05
       min: 0.0
       max: 0.5
-    cable_landing_target_upwards_velocity:
-      type: "float"
-      value: 0.5
-      min: 0.0
-      max: 5.0
-    position_MPC_vx_max:
-      type: "float"
-      value: 0.5
-      min: 0.1
-      max: 5.0
-    position_MPC_vy_max:
-      type: "float"
-      value: 0.5
-      min: 0.1
-      max: 5.0
-    position_MPC_vz_max:
-      type: "float"
-      value: 0.5
-      min: 0.1
-      max: 5.0
-    position_MPC_ax_max:
-      type: "float"
-      value: 0.1
-      min: 0.1
-      max: 5.0
-    position_MPC_ay_max:
-      type: "float"
-      value: 0.1
-      min: 0.1
-      max: 5.0
-    position_MPC_az_max:
-      type: "float"
-      value: 0.1
-      min: 0.1
-      max: 5.0
-    position_MPC_wx:
-      type: "float"
-      value: 1.0
-      min: 0.
-    position_MPC_wy:
-      type: "float"
-      value: 1.0
-      min: 0.
-    position_MPC_wz:
-      type: "float"
-      value: 1.0
-      min: 0.
-    position_MPC_wvx:
-      type: "float"
-      value: 0.9
-      min: 0.
-    position_MPC_wvy:
-      type: "float"
-      value: 0.9
-      min: 0.
-    position_MPC_wvz:
-      type: "float"
-      value: 0.9
-      min: 0.
-    position_MPC_wax:
-      type: "float"
-      value: 0.1
-      min: 0.
-    position_MPC_way:
-      type: "float"
-      value: 0.1
-      min: 0.
-    position_MPC_waz:
-      type: "float"
-      value: 0.1
-      min: 0.
-    position_MPC_wjx:
-      type: "float"
-      value: 0.1
-      min: 0.
-    position_MPC_wjy:
-      type: "float"
-      value: 0.1
-      min: 0.
-    position_MPC_wjz:
-      type: "float"
-      value: 0.1
-      min: 0.
-    cable_landing_MPC_vx_max:
-      type: "float"
-      value: 0.2
-      min: 0.1
-      max: 5.0
-    cable_landing_MPC_vy_max:
-      type: "float"
-      value: 0.2
-      min: 0.1
-      max: 5.0
-    cable_landing_MPC_vz_max:
-      type: "float"
-      value: 2.0
-      min: 0.1
-      max: 5.0
-    cable_landing_MPC_ax_max:
-      type: "float"
-      value: 0.1
-      min: 0.1
-      max: 5.0
-    cable_landing_MPC_ay_max:
-      type: "float"
-      value: 0.1
-      min: 0.1
-      max: 5.0
-    cable_landing_MPC_az_max:
-      type: "float"
-      value: 0.1
-      min: 0.1
-      max: 5.0
-    cable_landing_MPC_wx:
-      type: "float"
-      value: 15.0
-      min: 0.
-    cable_landing_MPC_wy:
-      type: "float"
-      value: 15.0
-      min: 0.
-    cable_landing_MPC_wz:
-      type: "float"
-      value: 5.0
-      min: 0.
-    cable_landing_MPC_wvx:
-      type: "float"
-      value: 2.0
-      min: 0.
-    cable_landing_MPC_wvy:
-      type: "float"
-      value: 2.0
-      min: 0.
-    cable_landing_MPC_wvz:
-      type: "float"
-      value: 1.0
-      min: 0.
-    cable_landing_MPC_wax:
-      type: "float"
-      value: 0.1
-      min: 0.
-    cable_landing_MPC_way:
-      type: "float"
-      value: 0.1
-      min: 0.
-    cable_landing_MPC_waz:
-      type: "float"
-      value: 0.1
-      min: 0.
-    cable_landing_MPC_wjx:
-      type: "float"
-      value: 0.1
-      min: 0.
-    cable_landing_MPC_wjy:
-      type: "float"
-      value: 0.1
-      min: 0.
-    cable_landing_MPC_wjz:
-      type: "float"
-      value: 0.1
-      min: 0.
-    cable_takeoff_MPC_vx_max:
-      type: "float"
-      value: 0.2
-      min: 0.1
-      max: 5.0
-    cable_takeoff_MPC_vy_max:
-      type: "float"
-      value: 0.2
-      min: 0.1
-      max: 5.0
-    cable_takeoff_MPC_vz_max:
-      type: "float"
-      value: 0.25
-      min: 0.1
-      max: 5.0
-    cable_takeoff_MPC_ax_max:
-      type: "float"
-      value: 1.0
-      min: 0.1
-      max: 5.0
-    cable_takeoff_MPC_ay_max:
-      type: "float"
-      value: 1.0
-      min: 0.1
-      max: 5.0
-    cable_takeoff_MPC_az_max:
-      type: "float"
-      value: 1.0
-      min: 0.1
-      max: 5.0
-    cable_takeoff_MPC_wx:
-      type: "float"
-      value: 1.0
-      min: 0.
-    cable_takeoff_MPC_wy:
-      type: "float"
-      value: 1.0
-      min: 0.
-    cable_takeoff_MPC_wz:
-      type: "float"
-      value: 10.0
-      min: 0.
-    cable_takeoff_MPC_wvx:
-      type: "float"
-      value: 1.0
-      min: 0.
-    cable_takeoff_MPC_wvy:
-      type: "float"
-      value: 1.0
-      min: 0.
-    cable_takeoff_MPC_wvz:
-      type: "float"
-      value: 1.0
-      min: 0.
-    cable_takeoff_MPC_wax:
-      type: "float"
-      value: 0.01
-      min: 0.
-    cable_takeoff_MPC_way:
-      type: "float"
-      value: 0.01
-      min: 0.
-    cable_takeoff_MPC_waz:
-      type: "float"
-      value: 0.01
-      min: 0.
-    cable_takeoff_MPC_wjx:
-      type: "float"
-      value: 0.1
-      min: 0.
-    cable_takeoff_MPC_wjy:
-      type: "float"
-      value: 0.1
-      min: 0.
-    cable_takeoff_MPC_wjz:
-      type: "float"
-      value: 0.1
-      min: 0.
 
 payload:
   charger_gripper:
@@ -622,14 +366,6 @@ payload:
       type: "int"
       value: 0x01
       constant: true
-    gripper_command_complete_poll_interval_ms:
-      type: "int"
-      value: 100
-      min: 1
-    gripper_command_complete_timeout_ms:
-      type: "int"
-      value: 5000
-      min: 1
     charger_gripper_serial_port:
       type: "string"
       value: "/dev/charger"

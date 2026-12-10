@@ -55,6 +55,20 @@ void SyncParameters(const std::vector<std::string> & parameter_full_names = {});
 
 Revalidates a subset or all managed parameters.
 
+```cpp
+std::string ReadReportJson() const;
+```
+
+Parameter-freshness report of the node as JSON: per declared parameter
+`constant`, `reads`, `last_read_age_s`, `changes`, `last_change_age_s` and
+`read_since_change`, plus the lists `stale_after_change` (runtime-editable,
+changed and not read since), `read_once` (runtime-editable, read exactly once
+since the Configurator was created) and `never_read`. Every read through
+`GetParameter(s)` or a `Configuration` view counts; a change is any successful
+set of the parameter on the node. The Configurator serves the same report on
+`~/parameter_read_report` (`std_srvs/srv/Trigger`, JSON in `message`). See the
+workspace's `docs/configuration-system.md`, "Parameter freshness".
+
 ### `Configuration`
 
 Header:
@@ -107,10 +121,15 @@ get_parameter(parameter_full_name)
 get_parameters(parameter_full_names)
 create_configuration(configuration_name, entries)
 get_configuration(configuration_name)
+read_report()
 cleanup()
 ```
 
-The Python class mirrors the C++ behavior closely.
+The Python class mirrors the C++ behavior closely; `read_report()` returns the
+`ReadReportJson()` report as a dict and is served on `~/parameter_read_report`
+as well. `ros2 run iii_drone_configuration parameter_read_report [--stale |
+--read-once] [--json]` collects the reports of every Configurator node in the
+graph.
 
 ### `Configuration`
 

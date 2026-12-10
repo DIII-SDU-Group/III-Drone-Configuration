@@ -4,10 +4,13 @@
     /perception/hough_transformer/canny_low_threshold: 50
     /perception/hough_transformer/canny_ratio: 4
     /perception/hough_transformer/canny_kernel_size: 3
-    /perception/hough_transformer/n_lines_include: 8
+    /perception/hough_transformer/image_transport: compressed
     /perception/pl_dir_computer/kf_r: 0.999
     /perception/pl_dir_computer/kf_q: 0.001
     /perception/pl_dir_computer/odometry_callback_period_ms: 25
+    # Camera and fused line directions more than this off the corridor axis of
+    # the stored overview are rejected (12-08 15-30-16Z yaw runaway).
+    /perception/pl_dir_computer/corridor_axis_tolerance_rad: 0.35
     /perception/pl_mapper/kf_r: 0.999
     /perception/pl_mapper/kf_q: 0.001
     /perception/pl_mapper/alive_cnt_low_thresh: 0
@@ -15,11 +18,30 @@
     /perception/pl_mapper/alive_cnt_ceiling: 150
     /perception/pl_mapper/min_point_dist: 0.09
     /perception/pl_mapper/max_point_dist: 20.0
-    /perception/pl_mapper/view_cone_slope: 0.85
+    # Match the simulated mmWave plugin's 0.70 acceptance cone. A narrower
+    # mapper-only gate discarded valid edge-of-cone conductors after the
+    # plugin had already accepted and published them during Reach Cable.
+    /perception/pl_mapper/view_cone_slope: 0.7
     /perception/pl_mapper/strict_min_point_dist: 0.15
     /perception/pl_mapper/strict_max_point_dist: 18.0
     /perception/pl_mapper/strict_view_cone_slope: 0.9
     /perception/pl_mapper/matching_line_max_dist: 1.0
+    # Returns closer than this to each other in one radar scan are one cable
+    # (split detections, a thick conductor, a bundle): one measurement, their
+    # centroid. Keep it below half the narrowest phase spacing. 0: off.
+    /perception/pl_mapper/point_cluster_radius: 0.6
+    # A measurement left over in a scan this close to a tracked line is that
+    # cable again and never registers a new line. 0: off.
+    /perception/pl_mapper/new_line_exclusion_radius: 1.0
+    # Radar returns from the aircraft itself, dropped before the mapper: boxes
+    # in the drone frame, [min_x, min_y, min_z, max_x, max_y, max_z] each.
+    # From the 2026-12-08 flights (radar 0.24 m right of the centre): the
+    # gripper (0.25-0.30 m from the radar), the front GNSS antenna and its mast
+    # and the rear GNSS antenna (0.42-0.47 m), +-3-5 cm. The cable during a
+    # landing lies above the radar (y about -0.24 m), outside every box, and
+    # stays visible down to the gripper.
+    /perception/pl_mapper/body_exclusion_boxes: [-0.12, -0.07, 0.03, 0.12, 0.10, 0.25,
+      0.04, -0.12, 0.13, 0.36, 0.08, 0.40, -0.38, -0.07, 0.03, -0.16, 0.12, 0.40]
     /perception/pl_mapper/predict_callback_period_ms: 25
     /perception/pl_mapper/max_lines: 10
     /perception/pl_mapper/inter_pos_window_size: 5
@@ -27,25 +49,28 @@
     /perception/pl_mapper/use_inter_line_positions: true
     /control/maneuver_controller/ground_estimate_window_size: 10
     /control/maneuver_controller/ground_estimate_update_period_ms: 50
-    /control/maneuver_controller/ground_estimate_initial_delay_s: 2.0
     /control/maneuver_controller/landed_altitude_threshold: 0.1
-    /control/maneuver_controller/landed_altitude_threshold_on_start: 1.0
     /control/maneuver_controller/on_cable_max_euc_distance: 0.1
-    /control/maneuver_controller/fail_on_unable_to_locate: false
     /control/maneuver_controller/combined_drone_awareness_pub_period_ms: 500
     /control/maneuver_controller/maneuver_publish_period_ms: 100
     /control/maneuver_controller/maneuver_register_update_timeout_s: 0.5
     /control/maneuver_controller/maneuver_start_timeout_s: 1.0
     /control/maneuver_controller/maneuver_queue_size: 5
     /control/maneuver_controller/maneuver_execution_period_ms: 50
-    /control/maneuver_controller/reference_stream_timeout_ms: 500
-    /control/maneuver_controller/reference_callback_provider_publish_period_ms: 100
+    # SIM and HIL share this set. HIL qualified with 1500 ms across the Pi/workstation
+    # DDS link, so both profiles use the value that passed HIL.
+    /control/maneuver_controller/reference_stream_timeout_ms: 1500
     /control/maneuver_controller/maneuver_completion_token_acquisition_timeout_s: 0.1
     /control/maneuver_controller/use_nans_when_hovering: true
     /control/maneuver_controller/no_maneuver_idle_cnt_s: 5.0
     /control/maneuver_controller/hover_by_object_max_euc_dist: 0.25
     /control/maneuver_controller/hover_on_cable_default_z_velocity: 0.1
     /control/maneuver_controller/hover_on_cable_default_yaw_rate: 0.0
+    /control/maneuver_controller/cable_push_takeoff_request_acceleration: 0.2
+    /control/maneuver_controller/cable_push_jerk: 1.0
+    /control/maneuver_controller/cable_push_start_timeout_s: 8.0
+    /control/maneuver_controller/cable_push_thrust_over_hover: 1.3
+    /control/maneuver_controller/cable_push_max_thrust: 0.95
     /control/maneuver_controller/maneuver_wait_for_execute_poll_ms: 100
     /control/maneuver_controller/maneuver_evaluate_done_poll_ms: 50
     /control/maneuver_controller/reached_position_euclidean_distance_threshold: 0.1
@@ -75,12 +100,15 @@
     /control/maneuver_controller/cable_landing_safety_margin_cone_tolerance: 0.35
     /control/maneuver_controller/cable_landing_gripper_v_gate_apex_z: -0.16
     /control/maneuver_controller/cable_landing_gripper_v_gate_reference_z: 0.03
-    /control/maneuver_controller/cable_landing_gripper_v_gate_half_width_at_reference_z: 0.18
+    /control/maneuver_controller/cable_landing_gripper_v_gate_half_width_at_reference_z: 0.046
     /control/maneuver_controller/cable_landing_gripper_v_gate_center_y: 0.0
     /control/maneuver_controller/cable_landing_gripper_v_gate_violation_grace_s: 0.8
-    /control/maneuver_controller/cable_landing_reference_truncate_radius: 0.25
+    /control/maneuver_controller/cable_landing_gripper_capture_z: 0.03
     /control/maneuver_controller/cable_landing_reached_position_euclidean_distance_threshold: 0.1
-    /control/maneuver_controller/cable_landing_controller_type: mpc
+    # The simulated mmWave line point can slide along the conductor between
+    # frames.  The line PID controls the physically meaningful cross-line/yaw
+    # errors and locks the conductor, instead of making a position trajectory
+    # chase that arbitrary point along the cable.
     /control/maneuver_controller/cable_landing_line_pid_ascent_velocity: 0.20
     /control/maneuver_controller/cable_landing_line_pid_max_along_velocity: 0.01
     /control/maneuver_controller/cable_landing_line_pid_max_cross_velocity: 0.12
@@ -101,80 +129,50 @@
     /control/maneuver_controller/cable_landing_target_lock_max_orthogonal_distance: 0.20
     /control/maneuver_controller/cable_takeoff_min_target_cable_distance: 0.5
     /control/maneuver_controller/use_gripper_status_condition: true
+    # Cable latch confirmation and cable hold check (flight review
+    # 2026-12-08, S1): a latch is a confirmed run of CLOSED frames with the
+    # charger showing the conductor's power, and the conductor must carry
+    # the aircraft at reduced thrust before any Land on the cable.
+    /control/maneuver_controller/cable_latch_confirm_min_frames: 4
+    /control/maneuver_controller/cable_latch_confirm_min_duration_s: 2.5
+    /control/maneuver_controller/cable_latch_require_charging: true
+    /control/maneuver_controller/cable_latch_min_charging_power_w: 5.0
+    /control/maneuver_controller/cable_latch_charging_plateau_tolerance: 0.2
+    /control/maneuver_controller/cable_landing_latch_push_timeout_s: 6.0
+    /control/maneuver_controller/cable_hold_check_stages: 4
+    /control/maneuver_controller/cable_hold_check_min_thrust_fraction: 0.8
+    /control/maneuver_controller/cable_hold_check_stage_duration_s: 0.5
+    /control/maneuver_controller/cable_hold_check_final_hold_s: 1.0
+    /control/maneuver_controller/cable_hold_check_max_sink_m: 0.05
+    /control/maneuver_controller/cable_hold_check_max_sink_velocity_m_s: 0.15
     /control/maneuver_controller/cable_takeoff_max_target_cable_distance: 2.0
-    /control/maneuver_controller/generate_trajectories_asynchronously_with_delay: true
+    /control/maneuver_controller/cable_takeoff_reached_pose_norm_threshold: 0.15
     /control/maneuver_controller/generate_trajectories_poll_period_ms: 5
     /control/maneuver_controller/generate_trajectories_timeout_ms: 1000
-    /control/maneuver_controller/fly_to_position_use_mpc: false
-    /control/maneuver_controller/fly_to_object_use_mpc: false
     /control/maneuver_controller/fly_to_object_target_low_pass_time_constant_s: 1.0
-    /control/maneuver_controller/cable_landing_use_mpc: true
-    /control/maneuver_controller/cable_takeoff_use_mpc: true
-    /control/maneuver_controller/cable_landing_target_upwards_velocity: 0.5
+    # The synthetic radar intentionally loses the selected conductor near the
+    # end of the final approach as it leaves the sensor field of view. Preserve
+    # the last validated target long enough to finish the bounded interpolation.
+    /control/maneuver_controller/fly_to_object_target_loss_grace_s: 5.0
+    # Under the conductor the heading is frozen at the start of fly-to-object
+    # and hover-by-object; the perceived cable axis may correct it by at most
+    # 10 deg at 2 deg/s, and is not followed when more than 20 deg off.
+    /control/maneuver_controller/object_yaw_max_correction_rad: 0.17
+    /control/maneuver_controller/object_yaw_max_correction_rate_rad_s: 0.035
+    /control/maneuver_controller/object_yaw_consistency_tolerance_rad: 0.35
     /control/dt: 0.2
-    /control/trajectory_generator/MPC_N: 10
-    /control/trajectory_generator/MPC_use_state_feedback: true
-    /control/trajectory_generator/position_MPC_vx_max: 1.5
-    /control/trajectory_generator/position_MPC_vy_max: 1.5
-    /control/trajectory_generator/position_MPC_vz_max: 3.0
-    /control/trajectory_generator/position_MPC_ax_max: 0.25
-    /control/trajectory_generator/position_MPC_ay_max: 0.25
-    /control/trajectory_generator/position_MPC_az_max: 0.25
-    /control/trajectory_generator/position_MPC_wx: 1.1
-    /control/trajectory_generator/position_MPC_wy: 1.1
-    /control/trajectory_generator/position_MPC_wz: 1.1
-    /control/trajectory_generator/position_MPC_wvx: 0.9
-    /control/trajectory_generator/position_MPC_wvy: 0.9
-    /control/trajectory_generator/position_MPC_wvz: 0.9
-    /control/trajectory_generator/position_MPC_wax: 0.1
-    /control/trajectory_generator/position_MPC_way: 0.1
-    /control/trajectory_generator/position_MPC_waz: 0.1
-    /control/trajectory_generator/position_MPC_wjx: 0.05
-    /control/trajectory_generator/position_MPC_wjy: 0.05
-    /control/trajectory_generator/position_MPC_wjz: 0.05
-    /control/trajectory_generator/cable_landing_MPC_vx_max: 0.2
-    /control/trajectory_generator/cable_landing_MPC_vy_max: 0.2
-    /control/trajectory_generator/cable_landing_MPC_vz_max: 0.2
-    /control/trajectory_generator/cable_landing_MPC_ax_max: 0.2
-    /control/trajectory_generator/cable_landing_MPC_ay_max: 0.2
-    /control/trajectory_generator/cable_landing_MPC_az_max: 0.2
-    /control/trajectory_generator/cable_landing_MPC_wx: 15.0
-    /control/trajectory_generator/cable_landing_MPC_wy: 15.0
-    /control/trajectory_generator/cable_landing_MPC_wz: 5.0
-    /control/trajectory_generator/cable_landing_MPC_wvx: 2.0
-    /control/trajectory_generator/cable_landing_MPC_wvy: 2.0
-    /control/trajectory_generator/cable_landing_MPC_wvz: 1.0
-    /control/trajectory_generator/cable_landing_MPC_wax: 0.01
-    /control/trajectory_generator/cable_landing_MPC_way: 0.01
-    /control/trajectory_generator/cable_landing_MPC_waz: 0.01
-    /control/trajectory_generator/cable_landing_MPC_wjx: 0.1
-    /control/trajectory_generator/cable_landing_MPC_wjy: 0.1
-    /control/trajectory_generator/cable_landing_MPC_wjz: 0.1
-    /control/trajectory_generator/cable_takeoff_MPC_vx_max: 2.0
-    /control/trajectory_generator/cable_takeoff_MPC_vy_max: 2.0
-    /control/trajectory_generator/cable_takeoff_MPC_vz_max: 2.0
-    /control/trajectory_generator/cable_takeoff_MPC_ax_max: 1.0
-    /control/trajectory_generator/cable_takeoff_MPC_ay_max: 1.0
-    /control/trajectory_generator/cable_takeoff_MPC_az_max: 1.0
-    /control/trajectory_generator/cable_takeoff_MPC_wx: 1.0
-    /control/trajectory_generator/cable_takeoff_MPC_wy: 1.0
-    /control/trajectory_generator/cable_takeoff_MPC_wz: 10.0
-    /control/trajectory_generator/cable_takeoff_MPC_wvx: 1.0
-    /control/trajectory_generator/cable_takeoff_MPC_wvy: 1.0
-    /control/trajectory_generator/cable_takeoff_MPC_wvz: 1.0
-    /control/trajectory_generator/cable_takeoff_MPC_wax: 0.01
-    /control/trajectory_generator/cable_takeoff_MPC_way: 0.01
-    /control/trajectory_generator/cable_takeoff_MPC_waz: 0.01
-    /control/trajectory_generator/cable_takeoff_MPC_wjx: 0.1
-    /control/trajectory_generator/cable_takeoff_MPC_wjy: 0.1
-    /control/trajectory_generator/cable_takeoff_MPC_wjz: 0.1
     /control/trajectory_generator/cable_aware_grid_resolution_m: 0.5
     /control/trajectory_generator/cable_aware_grid_margin_m: 3.0
-    /control/trajectory_generator/cable_aware_clearance_m: 1.0
+    # Simulation and split-host HIL use an estimated cable map against a
+    # collision-enabled vehicle.  Keep enough margin for map bias plus the
+    # vehicle collision envelope; the real-aircraft profile is tuned separately.
+    /control/trajectory_generator/cable_aware_clearance_m: 2.0
     /control/trajectory_generator/cable_aware_max_astar_expansions: 50000
-    /control/trajectory_interpolator/interpolation_avg_velocity_m_s: 0.75
+    /control/trajectory_interpolator/interpolation_avg_velocity_m_s: 0.45
     /control/trajectory_interpolator/interpolation_avg_yaw_rate_rad_s: 0.5
-    /control/trajectory_interpolator/interpolation_max_velocity_m_s: 1.5
+    /control/trajectory_interpolator/interpolation_max_velocity_m_s: 0.45
+    /control/trajectory_interpolator/interpolation_max_up_velocity_m_s: 1.0
+    /control/trajectory_interpolator/interpolation_max_down_velocity_m_s: 0.8
     /control/trajectory_interpolator/interpolation_max_acceleration_m_s2: 0.5
     /control/trajectory_interpolator/interpolation_max_jerk_m_s3: 1.0
     /control/trajectory_interpolator/interpolation_max_yaw_rate_rad_s: 0.75
@@ -184,14 +182,12 @@
     /payload/charger_gripper/gripper_command_interface: gpio
     /payload/charger_gripper/gripper_open_command: 0
     /payload/charger_gripper/gripper_close_command: 1
-    /payload/charger_gripper/gripper_command_complete_poll_interval_ms: 100
-    /payload/charger_gripper/gripper_command_complete_timeout_ms: 1000
     /payload/charger_gripper/charger_gripper_serial_port: /dev/ttyUSB0
     /payload/charger_gripper/charger_gripper_serial_baudrate: 115200
     /payload/charger_gripper/charger_gripper_serial_timeout: 0.1
     /payload/charger_gripper/gripper_command_serial_period_ms: 500
     /payload/charger_gripper/charger_gripper_rpi_gpio_pin: 17
-    /payload/charger_gripper/status_timer_period_ms: 10
+    /payload/charger_gripper/status_timer_period_ms: 100
     /payload/charger_gripper/status_message_first_byte: 250
     /payload/charger_gripper/status_message_last_byte: 252
     /payload/charger_gripper/status_message_length: 9
@@ -204,13 +200,13 @@
     /payload/charger_gripper/status_message_gripper_status_index: 7
     /payload/charger_gripper/battery_voltage_avg_filter_size: 10
     /payload/charger_gripper/charging_power_avg_filter_size: 10
-    /mission/mission_specification_file: $MISSION_SPECIFICATION_DIR/mission_specification.yaml
-    /mission/rosbag_recorder/artifact_root: /tmp/iii_drone/rosbags
     /mission/use_nans_when_hovering: true
     /mission/max_failed_attempts_during_maneuver: 3
     /mission/wait_for_maneuver_start_timeout_ms: 3000
     /mission/get_reference_timeout_ms: 150
-    /mission/reference_loss_timeout_ms: 500
+    # SIM and HIL share this set. HIL qualified with 1500 ms across the Pi/workstation
+    # DDS link, so both profiles use the value that passed HIL.
+    /mission/reference_loss_timeout_ms: 1500
     /mission/reference_rebase_timeout_ms: 2000
     /mission/reference_continuity_position_tolerance_m: 0.25
     /mission/reference_continuity_velocity_tolerance_m_s: 0.5
@@ -224,7 +220,10 @@
     /inspection_demo/inspection_clearance_m: 2.0
     /inspection_demo/pylon_end_clearance_m: 2.0
     /inspection_demo/pylon_structure_extent_m: 2.0
-    /inspection_demo/max_pylon_powerline_direction_mismatch_rad: 0.35
+    # The simulated mapper's direction estimate is substantially noisier than
+    # its validated line positions.  The inspection route remains aligned to
+    # the fixture-ground-truth pylon span; this only widens the eligibility gate.
+    /inspection_demo/max_pylon_powerline_direction_mismatch_rad: 1.2
     /inspection_demo/pylon_span_margin_m: 0.5
     /inspection_demo/battery_topic_timeout_s: 2.0
     /inspection_demo/battery_check_retry_count: 3
@@ -240,10 +239,21 @@
     /behavior/select_target_line_method: farthest_above
     /behavior/hover_on_cable_target_z_velocity: 0.1
     /behavior/hover_on_cable_target_yaw_rate: 0.0
+    /behavior/cable_release_push_acceleration: 3.0
     /behavior/top_clearance_m: 2.0
+    # The over-the-top crossing flies top_clearance_m above the top conductor's
+    # highest point: the stored top line (one station of the span) plus the
+    # most the conductor may be higher elsewhere, sag ratio x pylon span (HCA
+    # site model: 2.2 % for the top conductor, 3.4 % for the next); without a
+    # pylon overview the fixed allowance.
+    /behavior/top_crossing_sag_ratio: 0.04
+    /behavior/top_crossing_unknown_span_sag_m: 1.5
     /behavior/horizontal_clearance_m: 2.0
     /behavior/under_cable_clearance_m: 2.0
     /behavior/inside_powerline_xy_distance_threshold_m: 3.0
+    # GetGripperAlignmentYaw takes no live cable axis further than this from
+    # the corridor axis.
+    /behavior/gripper_alignment_corridor_tolerance_rad: 0.35
     /tf/world_frame_id: world
     /tf/drone_frame_id: drone
     /tf/cable_gripper_frame_id: cable_gripper
@@ -270,7 +280,7 @@
     - 0.4
     - 1.57079632679
     - 0.0
-    - 1.57079632679
+    - 0.0
     /tf/sim/drone_to_mmwave:
     - 0.025
     - -0.24
