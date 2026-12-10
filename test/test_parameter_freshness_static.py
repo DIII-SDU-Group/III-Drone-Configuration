@@ -86,7 +86,8 @@ def test_scan_reaches_the_managed_nodes(workspace_scan):
     assert workspace_scan.reads_found > 300
     assert len(workspace_scan.allowed_constant) > 50
     paths = {v.path for v in workspace_scan.allowed_constant}
-    assert any("charger_gripper_node.py" in p for p in paths)
+    # The charger/gripper driver (src/magnetic-charger-gripper-ros2): plain ROS parameters.
+    assert any(p.endswith("magnetic_charger_gripper/magnetic_charger_gripper/node.py") for p in paths)
     assert any("maneuver_scheduler.cpp" in p for p in paths)
 
 
