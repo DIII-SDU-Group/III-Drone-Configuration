@@ -115,10 +115,11 @@ void PythonConfiguratorCore::ValidateParameterValue(
 
 void PythonConfiguratorCore::ValidateParameterMap(
     const std::unordered_map<std::string, rclcpp::ParameterValue> & candidate_values,
-    bool allow_constant_override
+    bool allow_constant_override,
+    const std::vector<std::string> & first_names
 ) const
 {
-    schema_validator_.ValidateParameterMap(candidate_values, allow_constant_override);
+    schema_validator_.ValidateParameterMap(candidate_values, allow_constant_override, first_names);
 }
 
 const std::vector<std::string> & PythonConfiguratorCore::managed_parameter_names() const

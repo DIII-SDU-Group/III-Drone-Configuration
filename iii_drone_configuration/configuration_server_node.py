@@ -1489,6 +1489,7 @@ class ConfigurationServer(Node):
                 self.native_core.validate_parameter_map(
                     self._candidate_parameter_map(candidate_values),
                     True,
+                    [parameter_name],
                 )
             except Exception as exc:
                 return False, str(exc)
@@ -1848,9 +1849,17 @@ class ConfigurationServer(Node):
     ) -> None:
         if self.native_core is None:
             raise TuningError("configuration server is not initialized")
+        # The changed parameters first, so a refusal names the edited one
+        # (a bound may depend on another parameter: LOW <= HIGH).
+        in_force = self.server_values
+        changed = sorted(
+            name for name, value in candidate_values.items()
+            if name not in in_force or in_force[name] != value
+        )
         self.native_core.validate_parameter_map(
             self._candidate_parameter_map(dict(candidate_values)),
             True,
+            changed,
         )
 
     def _transaction_observations(

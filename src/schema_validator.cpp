@@ -47,6 +47,24 @@ bool IsExpressionString(const YAML::Node & node)
            value.find('*') != std::string::npos;
 }
 
+// A bound or value for a refusal message: integral values without decimals.
+std::string FormatNumber(double value)
+{
+    if (std::isfinite(value) && std::floor(value) == value && std::fabs(value) < 1e15) {
+        return std::to_string(static_cast<long long>(value));
+    }
+    std::ostringstream stream;
+    stream.precision(10);
+    stream << value;
+    return stream.str();
+}
+
+// " (<expression>)" for a bound that is an expression of other parameters.
+std::string BoundExpressionNote(const YAML::Node & bound)
+{
+    return IsExpressionString(bound) ? " (" + bound.as<std::string>() + ")" : "";
+}
+
 double ApplyOperator(double lhs, double rhs, char op)
 {
     switch (op) {
@@ -152,7 +170,9 @@ void SchemaValidator::ValidateParameterValue(
         }
 
         if (current_value < min_value) {
-            throw std::runtime_error("Parameter " + name + " is below schema minimum");
+            throw std::runtime_error(
+                "Parameter " + name + " = " + FormatNumber(current_value) + " is below schema minimum " +
+                FormatNumber(min_value) + BoundExpressionNote(min_node));
         }
     }
 
@@ -174,7 +194,9 @@ void SchemaValidator::ValidateParameterValue(
         }
 
         if (current_value > max_value) {
-            throw std::runtime_error("Parameter " + name + " is above schema maximum");
+            throw std::runtime_error(
+                "Parameter " + name + " = " + FormatNumber(current_value) + " is above schema maximum " +
+                FormatNumber(max_value) + BoundExpressionNote(max_node));
         }
     }
 
@@ -188,14 +210,32 @@ void SchemaValidator::ValidateParameterValue(
 
 void SchemaValidator::ValidateParameterMap(
     const std::unordered_map<std::string, rclcpp::ParameterValue> & candidate_values,
-    bool allow_constant_override
+    bool allow_constant_override,
+    const std::vector<std::string> & first_names
 ) const
 {
-    for (const auto & [name, value] : candidate_values) {
+    std::vector<std::string> order;
+    order.reserve(candidate_values.size());
+    for (const auto & name : first_names) {
+        if (candidate_values.count(name) != 0 &&
+            std::find(order.begin(), order.end(), name) == order.end())
+        {
+            order.push_back(name);
+        }
+    }
+    std::vector<std::string> rest;
+    for (const auto & entry : candidate_values) {
+        if (std::find(order.begin(), order.end(), entry.first) == order.end()) {
+            rest.push_back(entry.first);
+        }
+    }
+    std::sort(rest.begin(), rest.end());
+    order.insert(order.end(), rest.begin(), rest.end());
+    for (const auto & name : order) {
         if (!HasParameter(name)) {
             throw std::runtime_error("Managed parameter missing from schema: " + name);
         }
-        ValidateParameterValue(name, value, candidate_values, allow_constant_override);
+        ValidateParameterValue(name, candidate_values.at(name), candidate_values, allow_constant_override);
     }
 }
 

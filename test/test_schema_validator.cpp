@@ -158,3 +158,62 @@ board:
     values["/board/offset"] = rclcpp::ParameterValue(-6.5);
     EXPECT_THROW(validator.ValidateParameterMap(values, true), std::runtime_error);
 }
+
+TEST(SchemaValidatorTest, RefusalsNameTheEditedParameterWithItsValueAndBound)
+{
+    const std::string schema = R"(
+board:
+  high:
+    type: int
+    value: 2120
+    min: max(1948, /board/low)
+    max: 4095
+  low:
+    type: int
+    value: 2000
+    min: 0
+    max: min(2148, /board/high)
+  gain:
+    type: float
+    value: 1.0
+    min: 0.5
+    max: 2.0
+)";
+    const auto validator = SchemaValidator::FromYamlString(schema);
+    const auto refusal = [&](
+        const std::unordered_map<std::string, rclcpp::ParameterValue> & values,
+        const std::vector<std::string> & first) -> std::string {
+            try {
+                validator.ValidateParameterMap(values, true, first);
+            } catch (const std::runtime_error & error) {
+                return error.what();
+            }
+            return "";
+        };
+    // LOW edited above HIGH: both bounds fail; the edited LOW is named.
+    auto values = std::unordered_map<std::string, rclcpp::ParameterValue>{
+        {"/board/high", rclcpp::ParameterValue(int64_t{2120})},
+        {"/board/low", rclcpp::ParameterValue(int64_t{2130})},
+        {"/board/gain", rclcpp::ParameterValue(1.0)},
+    };
+    EXPECT_EQ(
+        refusal(values, {"/board/low"}),
+        "Parameter /board/low = 2130 is above schema maximum 2120 (min(2148, /board/high))");
+    EXPECT_EQ(
+        refusal(values, {"/board/high"}),
+        "Parameter /board/high = 2120 is below schema minimum 2130 (max(1948, /board/low))");
+    // HIGH edited below LOW.
+    values["/board/low"] = rclcpp::ParameterValue(int64_t{2000});
+    values["/board/high"] = rclcpp::ParameterValue(int64_t{1990});
+    EXPECT_EQ(
+        refusal(values, {"/board/high"}),
+        "Parameter /board/high = 1990 is below schema minimum 2000 (max(1948, /board/low))");
+    // Without edited names: name order, deterministic.
+    EXPECT_EQ(
+        refusal(values, {}),
+        "Parameter /board/high = 1990 is below schema minimum 2000 (max(1948, /board/low))");
+    // A constant bound: the value and the bound, no expression.
+    values["/board/high"] = rclcpp::ParameterValue(int64_t{2120});
+    values["/board/gain"] = rclcpp::ParameterValue(2.25);
+    EXPECT_EQ(refusal(values, {"/board/gain"}), "Parameter /board/gain = 2.25 is above schema maximum 2");
+}

@@ -60,7 +60,8 @@ public:
 
     void ValidateParameterMap(
         const std::unordered_map<std::string, rclcpp::ParameterValue> & candidate_values,
-        bool allow_constant_override
+        bool allow_constant_override,
+        const std::vector<std::string> & first_names = {}
     ) const;
 
     const std::vector<std::string> & managed_parameter_names() const;
