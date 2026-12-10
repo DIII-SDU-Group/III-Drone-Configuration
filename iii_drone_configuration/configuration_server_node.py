@@ -23,6 +23,7 @@ import traceback
 import yaml
 
 import rclpy
+from rclpy.exceptions import ParameterUninitializedException
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.logging import get_logger
 from rclpy.node import Node
@@ -414,7 +415,9 @@ class ConfigurationServer(Node):
             value = self.get_parameter("managed_parameter_nodes").value
             if value is not None:
                 names = [str(item) for item in value]
-        except Exception as exc:  # an unset or mistyped parameter: the environment decides
+        except ParameterUninitializedException:  # silent: not given as a parameter; the environment decides
+            pass
+        except Exception as exc:  # a mistyped parameter: the environment decides
             self.get_logger().warn(f"managed_parameter_nodes could not be read: {exc}")
         if names is None:
             text = os.environ.get(MANAGED_PARAMETER_NODES_ENV)
