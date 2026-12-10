@@ -1544,6 +1544,27 @@ def test_server_matches_node_names_however_they_are_spelled(configured_server, m
     assert server._read_managed_parameter_nodes() == frozenset({"/a/b", "/c"})
 
 
+def test_an_unset_managed_parameter_nodes_parameter_is_no_warning(configured_server, monkeypatch):
+    # The system daemon passes the list in the environment only; the unset
+    # parameter warned at every boot (SIM rehearsal 2026-12-10).
+    server, _ = configured_server
+    warnings = []
+
+    class _Logger:
+        def warn(self, message):
+            warnings.append(message)
+
+        warning = warn
+
+        def info(self, message):
+            pass
+
+    monkeypatch.setattr(server, "get_logger", lambda: _Logger())
+    monkeypatch.setenv("III_CONFIGURATION_MANAGED_PARAMETER_NODES", "/a/b")
+    assert server._read_managed_parameter_nodes() == frozenset({"/a/b"})
+    assert warnings == []
+
+
 def _default_sync_request(
     *, request_id, revision, edits, expected_sha256, sections=None
 ):
