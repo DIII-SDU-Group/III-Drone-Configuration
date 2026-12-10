@@ -178,28 +178,21 @@
     /control/trajectory_interpolator/interpolation_max_yaw_rate_rad_s: 0.9
     /control/trajectory_interpolator/interpolation_max_yaw_acceleration_rad_s2: 0.9
     /control/trajectory_interpolator/reference_trajectory_length_N: 10
-    /payload/charger_gripper/gripper_command_only: false
-    /payload/charger_gripper/gripper_command_interface: serial
+    /payload/charger_gripper/status_feedback: true
+    /payload/charger_gripper/command_interface: serial
     /payload/charger_gripper/gripper_open_command: 0
     /payload/charger_gripper/gripper_close_command: 1
-    /payload/charger_gripper/charger_gripper_serial_port: /dev/iii/charger-gripper
-    /payload/charger_gripper/charger_gripper_serial_baudrate: 115200
-    /payload/charger_gripper/charger_gripper_serial_timeout: 0.1
+    /payload/charger_gripper/serial_port: /dev/iii/charger-gripper
+    /payload/charger_gripper/serial_baudrate: 115200
+    /payload/charger_gripper/serial_timeout: 0.1
     /payload/charger_gripper/gripper_command_serial_period_ms: 500
-    /payload/charger_gripper/charger_gripper_rpi_gpio_pin: 17
+    /payload/charger_gripper/gpio_pin: 17
     /payload/charger_gripper/status_timer_period_ms: 100
-    /payload/charger_gripper/status_message_first_byte: 250
-    /payload/charger_gripper/status_message_last_byte: 252
-    /payload/charger_gripper/status_message_length: 9
-    /payload/charger_gripper/status_message_battery_voltage_start_index: 1
-    /payload/charger_gripper/status_message_battery_voltage_length: 2
-    /payload/charger_gripper/status_message_charging_power_start_index: 3
-    /payload/charger_gripper/status_message_charging_power_length: 2
-    /payload/charger_gripper/status_message_charger_status_index: 5
-    /payload/charger_gripper/status_message_charger_operating_mode_index: 6
-    /payload/charger_gripper/status_message_gripper_status_index: 7
-    /payload/charger_gripper/battery_voltage_avg_filter_size: 5
-    /payload/charger_gripper/charging_power_avg_filter_size: 3
+    /payload/charger_gripper/battery_voltage_average_frames: 5
+    /payload/charger_gripper/charging_power_average_frames: 3
+    /payload/charger_gripper/board_threshold_high_mode3_mode1: 2120
+    /payload/charger_gripper/board_threshold_low_mode3_mode1: 2000
+    /payload/charger_gripper/board_charger_power_threshold: 50
     /mission/use_nans_when_hovering: true
     /mission/max_failed_attempts_during_maneuver: 3
     /mission/wait_for_maneuver_start_timeout_ms: 3000

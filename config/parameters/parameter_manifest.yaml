@@ -756,11 +756,12 @@ control:
       max: 20
 payload:
   charger_gripper:
-    gripper_command_only:
+    status_feedback:
       type: bool
-      value: false
+      value: true
       constant: true
-    gripper_command_interface:
+      description: The board sends status frames (protocol v2). false only for a gripper wired without feedback (GPIO, or command bytes only); then the commanded state stands in for the board's.
+    command_interface:
       type: string
       value: serial
       options:
@@ -775,15 +776,15 @@ payload:
       type: int
       value: 1
       constant: true
-    charger_gripper_serial_port:
+    serial_port:
       type: string
       value: /dev/iii/charger-gripper
       constant: true
-    charger_gripper_serial_baudrate:
+    serial_baudrate:
       type: int
       value: 115200
       constant: true
-    charger_gripper_serial_timeout:
+    serial_timeout:
       type: float
       value: 0.1
       min: 0.01
@@ -793,7 +794,7 @@ payload:
       value: 500
       constant: true
       min: 1
-    charger_gripper_rpi_gpio_pin:
+    gpio_pin:
       type: int
       value: 17
       constant: true
@@ -803,56 +804,36 @@ payload:
       value: 10
       constant: true
       min: 1
-    status_message_first_byte:
-      type: int
-      value: 250
-      constant: true
-    status_message_last_byte:
-      type: int
-      value: 252
-      constant: true
-    status_message_length:
-      type: int
-      value: 9
-      constant: true
-    status_message_battery_voltage_start_index:
-      type: int
-      value: 1
-      constant: true
-    status_message_battery_voltage_length:
-      type: int
-      value: 2
-      constant: true
-    status_message_charging_power_start_index:
-      type: int
-      value: 3
-      constant: true
-    status_message_charging_power_length:
-      type: int
-      value: 2
-      constant: true
-    status_message_charger_status_index:
-      type: int
-      value: 5
-      constant: true
-    status_message_charger_operating_mode_index:
-      type: int
-      value: 6
-      constant: true
-    status_message_gripper_status_index:
-      type: int
-      value: 7
-      constant: true
-    battery_voltage_avg_filter_size:
+    battery_voltage_average_frames:
       type: int
       value: 10
       constant: true
       min: 1
-    charging_power_avg_filter_size:
+      description: Battery voltage moving average over this many status frames (the board sends instantaneous values).
+    charging_power_average_frames:
       type: int
       value: 10
       constant: true
       min: 1
+      description: Charging power moving average over this many status frames (the board sends the instantaneous power); 1 publishes every frame's power.
+    board_threshold_high_mode3_mode1:
+      type: int
+      value: 2120
+      min: max(1948, /payload/charger_gripper/board_threshold_low_mode3_mode1)
+      max: 4095
+      description: "Board parameter 1 (protocol v2), THRESHOLD_HIGH_MODE3_MODE1, raw 12-bit ADC: in the high P&O phase the board reports the gripper closed when the sensed core current is above it. 1948-4095 and at least the low threshold (the board refuses otherwise). The driver writes it to the board at start, after a board restart and on every change, while the board reports the gripper open. Check the sensed current with no conductor before tuning: a threshold on the wrong side of the zero-current level (about 2048) reports closed without line current."
+    board_threshold_low_mode3_mode1:
+      type: int
+      value: 2000
+      min: 0
+      max: min(2148, /payload/charger_gripper/board_threshold_high_mode3_mode1)
+      description: "Board parameter 2 (protocol v2), THRESHOLD_LOW_MODE3_MODE1, raw 12-bit ADC: the low P&O phase's threshold. 0-2148 and at most the high threshold."
+    board_charger_power_threshold:
+      type: int
+      value: 50
+      min: 10
+      max: 1000
+      description: "Board parameter 3 (protocol v2), CHARGER_POWER_THRES, W x 10 (50 = 5.0 W): in mode 2 the board reports charging and the gripper closed at or above this charging power. 10-1000 (1.0-100.0 W)."
 mission:
   use_nans_when_hovering:
     type: bool

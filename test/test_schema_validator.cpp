@@ -84,7 +84,7 @@ TEST(SchemaValidatorTest, LoadsProductionSchemaFile)
 
     EXPECT_FALSE(parameter_names.empty());
     EXPECT_TRUE(validator.HasParameter("/control/maneuver_controller/landed_altitude_threshold"));
-    EXPECT_TRUE(validator.HasParameter("/payload/charger_gripper/gripper_command_interface"));
+    EXPECT_TRUE(validator.HasParameter("/payload/charger_gripper/command_interface"));
 }
 
 TEST(SchemaValidatorTest, ProductionSchemaDefaultsValidate)
@@ -112,4 +112,49 @@ TEST(SchemaValidatorTest, ProductionRosParamFilesOnlyReferenceManagedSchemaKeys)
             EXPECT_TRUE(validator.HasParameter(name)) << "Unexpected production ros param key: " << name;
         }
     }
+}
+
+// min()/max() bounds (the charger/gripper board thresholds: LOW <= HIGH on top
+// of each one's own range), parentheses and unary minus.
+TEST(SchemaValidatorTest, BoundExpressionsSupportMinMaxAndParentheses)
+{
+    const std::string schema = R"(
+board:
+  high:
+    type: int
+    value: 2120
+    min: max(1948, /board/low)
+    max: 4095
+  low:
+    type: int
+    value: 2000
+    min: 0
+    max: min(2148, /board/high)
+  offset:
+    type: float
+    value: 0.0
+    min: -(1 + 2) * 2
+    max: (/board/high - /board/low) / 10
+)";
+    const auto validator = SchemaValidator::FromYamlString(schema);
+    auto values = std::unordered_map<std::string, rclcpp::ParameterValue>{
+        {"/board/high", rclcpp::ParameterValue(int64_t{2120})},
+        {"/board/low", rclcpp::ParameterValue(int64_t{2000})},
+        {"/board/offset", rclcpp::ParameterValue(0.0)},
+    };
+    EXPECT_NO_THROW(validator.ValidateParameterMap(values, true));
+    values["/board/low"] = rclcpp::ParameterValue(int64_t{2130});  // above HIGH
+    EXPECT_THROW(validator.ValidateParameterMap(values, true), std::runtime_error);
+    values["/board/high"] = rclcpp::ParameterValue(int64_t{4000});
+    values["/board/low"] = rclcpp::ParameterValue(int64_t{2149});  // above its own 2148
+    EXPECT_THROW(validator.ValidateParameterMap(values, true), std::runtime_error);
+    values["/board/low"] = rclcpp::ParameterValue(int64_t{100});
+    values["/board/high"] = rclcpp::ParameterValue(int64_t{1947});  // below its own 1948
+    EXPECT_THROW(validator.ValidateParameterMap(values, true), std::runtime_error);
+    values["/board/high"] = rclcpp::ParameterValue(int64_t{2148});
+    values["/board/low"] = rclcpp::ParameterValue(int64_t{2148});  // equal is allowed
+    values["/board/offset"] = rclcpp::ParameterValue(-6.0);
+    EXPECT_NO_THROW(validator.ValidateParameterMap(values, true));
+    values["/board/offset"] = rclcpp::ParameterValue(-6.5);
+    EXPECT_THROW(validator.ValidateParameterMap(values, true), std::runtime_error);
 }
