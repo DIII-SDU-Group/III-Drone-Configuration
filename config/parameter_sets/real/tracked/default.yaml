@@ -153,6 +153,9 @@
     /control/maneuver_controller/fly_to_object_target_low_pass_time_constant_s: 1.0
     # Real mmWave detections may also drop individual frames near the conductor.
     /control/maneuver_controller/fly_to_object_target_loss_grace_s: 5.0
+    # An object target (fly-to-object, hover-by-object) must stand off at
+    # least this far from the object; the trees use target_cable_distance.
+    /control/maneuver_controller/object_min_standoff_m: 0.5
     /control/dt: 0.2
     /control/trajectory_generator/cable_aware_grid_resolution_m: 0.5
     /control/trajectory_generator/cable_aware_grid_margin_m: 3.0
