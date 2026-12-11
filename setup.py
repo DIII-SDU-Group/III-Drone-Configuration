@@ -5,7 +5,7 @@ package_name = "iii_drone_configuration"
 description = "The III-Drone configuration sub system. This package contains the configuration of the drone system, including configuration server node, parameter handler, parameter files, and C++ configurator classes."
 maintainer = "Frederik Falk Nyboe"
 maintainer_email = "ffn@sdu.dk"
-license = "proprietary"
+license = "MIT"
 version = "2.2.0"
 
 setup(

@@ -315,3 +315,7 @@ not propagate or mutate configuration.
 - The schema source is `config/parameters/parameter_manifest.yaml`, used as the authenticated installed copy.
 - The package currently supports both C++ and Python validation paths.
 - Nodes should declare managed parameters explicitly in code. There is no central preset registry anymore.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
