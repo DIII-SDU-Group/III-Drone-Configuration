@@ -370,6 +370,13 @@ if(BUILD_TESTING)
   )
 
   ament_add_pytest_test(
+    test_python_retired_yaw_runaway_parameters
+    "${PROJECT_SOURCE_DIR}/test/test_retired_yaw_runaway_parameters.py"
+    APPEND_ENV
+      PYTHONPATH=${PROJECT_SOURCE_DIR}:${CMAKE_CURRENT_BINARY_DIR}:$ENV{PYTHONPATH}
+  )
+
+  ament_add_pytest_test(
     test_python_configuration
     "${PROJECT_SOURCE_DIR}/test/test_python_configuration.py"
     APPEND_ENV
