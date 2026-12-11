@@ -1088,7 +1088,7 @@ behavior:
     value: 5.0
     min: 1.5
     max: 30.0
-    description: "Reach Cable, after a failed CableLanding with the board reporting CLOSED (or no fresh frame): how long (s) to wait for PX4 to confirm the aircraft hovers on its own thrust (armed, airborne, at least 0.8 x hover thrust for 1 s) before the gripper opens. When it elapses the gripper is not opened, no further attempt is made and the mode fails into Hold where the aircraft is. An OPEN from the board opens at once. Read at each decision."
+    description: "Reach Cable, after a failed CableLanding, bounds two waits (s), each read at every tick. (1) With the board reporting CLOSED (or no fresh frame): the wait for PX4 to confirm the aircraft hovers on its own thrust (armed, airborne, at least 0.8 x hover thrust for 1 s) before the gripper opens; an OPEN from the board opens at once. (2) After the OPEN: the wait for the board to confirm the release (fresh OPEN frames over a board period) before the aircraft flies back to the staging position. When either elapses, no further attempt is made and the mode fails into Hold where the aircraft is (in (1) without opening the gripper)."
 tf:
   world_frame_id:
     type: string
