@@ -105,7 +105,9 @@ def assert_stale_read_once(client_node, node_fqn):
 
 class Spinner:
     def __init__(self, *nodes):
-        self.executor = executors.MultiThreadedExecutor()
+        # Single-threaded: rclpy's MultiThreadedExecutor (a thread per CPU)
+        # held the test process's GIL for seconds at a time (N63).
+        self.executor = executors.SingleThreadedExecutor()
         for node in nodes:
             self.executor.add_node(node)
         self.thread = threading.Thread(target=self.executor.spin, daemon=True)

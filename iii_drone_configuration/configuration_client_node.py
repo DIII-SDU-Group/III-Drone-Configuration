@@ -927,7 +927,8 @@ def main(args=None):
     
     node = ConfigurationClient()
     
-    executor = rclpy.executors.MultiThreadedExecutor()
+    # One thread: service calls wait on the TUI's thread, never in a callback.
+    executor = rclpy.executors.SingleThreadedExecutor()
     executor.add_node(node)
     
     thread = Thread(target=executor.spin)
