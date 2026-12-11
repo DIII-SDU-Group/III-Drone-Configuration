@@ -1093,6 +1093,18 @@ behavior:
     min: 0.05
     max: 1.0
     description: GetGripperAlignmentYaw never takes a live cable axis further than this from the corridor axis; the mission holds the yaw and re-detects instead.
+  cable_landing_max_attempts:
+    type: int
+    value: 3
+    min: 1
+    max: 10
+    description: "Reach Cable: the total number of CableLanding attempts, the first included. After a failed attempt the release decision opens the gripper, the aircraft flies back to the staging position under the cable (FlyToObject) and lands again with a verified CLOSE; after the last failed attempt it flies to the staging position and the mode fails into Hold there. Read at each decision."
+  cable_landing_release_confirm_timeout_s:
+    type: float
+    value: 5.0
+    min: 1.5
+    max: 30.0
+    description: "Reach Cable, after a failed CableLanding with the board reporting CLOSED (or no fresh frame): how long (s) to wait for PX4 to confirm the aircraft hovers on its own thrust (armed, airborne, at least 0.8 x hover thrust for 1 s) before the gripper opens. When it elapses the gripper is not opened, no further attempt is made and the mode fails into Hold where the aircraft is. An OPEN from the board opens at once. Read at each decision."
 tf:
   world_frame_id:
     type: string

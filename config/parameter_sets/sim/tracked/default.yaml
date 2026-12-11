@@ -258,6 +258,10 @@
     # GetGripperAlignmentYaw takes no live cable axis further than this from
     # the corridor axis.
     /behavior/gripper_alignment_corridor_tolerance_rad: 0.35
+    # Reach Cable: CableLanding attempts in total, and the wait for own-thrust
+    # hover before a gripper the board reports CLOSED opens after a failure.
+    /behavior/cable_landing_max_attempts: 3
+    /behavior/cable_landing_release_confirm_timeout_s: 5.0
     /tf/world_frame_id: world
     /tf/drone_frame_id: drone
     /tf/cable_gripper_frame_id: cable_gripper

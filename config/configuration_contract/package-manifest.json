@@ -1,6 +1,6 @@
 {
   "schema": "iii.configuration-package/v1",
-  "manifest_id": "f1a59f9f6086efe571a8337f279109bee212a6516a176706b8916a82cc0ef655",
+  "manifest_id": "38d4a76482a0505001205245c172df97fe9e3ec8bde2b0bd5de6d7a6a233579e",
   "package_version": "2.2.0",
   "configuration_schema_version": 1,
   "compatibility": {
@@ -32,15 +32,15 @@
     },
     {
       "path": "schema/parameter_manifest.yaml",
-      "sha256": "6e6df7b58dcfc271d2266f3732839fccfa0bce7c6ed289a505870add1f7df492"
+      "sha256": "656f882367e49d695b0cda3c1eb123030fe47ec4d40250b43382aec90d773bc3"
     },
     {
       "path": "tracked_defaults/real/default.yaml",
-      "sha256": "e17b2692eaad0e849e619f1cb4f0ee791f8be37add1c26fed89ba1230b44fc8b"
+      "sha256": "1ae926a8991982a1aabb281a5f4b9297b14bfcce170bffe316e036a3db6fe155"
     },
     {
       "path": "tracked_defaults/sim/default.yaml",
-      "sha256": "c8f06c2599d24329cfa10a14d6d411e9629bca4151f31a1e841c33c812f9591f"
+      "sha256": "5b0a0a3c4aeedef95f92db51ab5cdc4323a869576d67a9b35f858e97820e69dc"
     }
   ],
   "tracked_sets": [
@@ -49,14 +49,14 @@
       "set_id": "default",
       "default": true,
       "path": "tracked_defaults/real/default.yaml",
-      "sha256": "e17b2692eaad0e849e619f1cb4f0ee791f8be37add1c26fed89ba1230b44fc8b"
+      "sha256": "1ae926a8991982a1aabb281a5f4b9297b14bfcce170bffe316e036a3db6fe155"
     },
     {
       "profile": "sim",
       "set_id": "default",
       "default": true,
       "path": "tracked_defaults/sim/default.yaml",
-      "sha256": "c8f06c2599d24329cfa10a14d6d411e9629bca4151f31a1e841c33c812f9591f"
+      "sha256": "5b0a0a3c4aeedef95f92db51ab5cdc4323a869576d67a9b35f858e97820e69dc"
     }
   ]
 }
