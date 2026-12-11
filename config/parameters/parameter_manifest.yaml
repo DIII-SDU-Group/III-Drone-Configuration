@@ -244,36 +244,49 @@ control:
       value: 0.2
       min: 0.05
       max: 1.0
-      constant: true
-      description: Upward acceleration (m/s^2) the cable push commands until PX4 applies it (airborne and commanding thrust); it only has to be upward so PX4 leaves its takeoff state machine.
+      description: Upward acceleration (m/s^2) the cable push commands until PX4 applies it (airborne and commanding thrust); it only has to be upward so PX4 leaves its takeoff state machine. Runtime-editable; read at the start of each cable landing and each push of HoverOnCable.
     cable_push_jerk:
       type: float
       value: 1.0
       min: 0.2
       max: 3.0
-      constant: true
-      description: Ramp rate (m/s^3) of the cable push acceleration while PX4 applies the push.
+      description: Ramp rate (m/s^3) of the cable push acceleration while PX4 applies the push. Runtime-editable; read at the start of each cable landing and each push of HoverOnCable.
     cable_push_start_timeout_s:
       type: float
       value: 8.0
       min: 3.0
       max: 30.0
-      constant: true
-      description: Time (s) within which PX4 must apply the cable push (report the vehicle airborne and command thrust) after it starts; otherwise the push fails and the vehicle stays on the cable.
+      description: Time (s) within which PX4 must apply the HoverOnCable push (report the vehicle airborne and command thrust) after it starts; otherwise the push fails and the vehicle stays on the cable. Runtime-editable; read at the start of each push.
     cable_push_thrust_over_hover:
       type: float
       value: 1.3
       min: 1.05
       max: 1.8
-      constant: true
-      description: Cable push thrust as a multiple of the hover thrust measured in free flight before the cable landing; the push acceleration is sized from it and the hover thrust PX4 assumes, so an untuned MPC_THR_HOVER does not change the push force.
+      description: Cable push thrust as a multiple of the hover thrust measured in free flight before the cable landing; the push acceleration is sized from it and the hover thrust PX4 assumes, so an untuned MPC_THR_HOVER does not change the push force. Runtime-editable; read at the start of each cable landing and each push of HoverOnCable.
     cable_push_max_thrust:
       type: float
       value: 0.95
       min: 0.5
       max: 1.0
-      constant: true
-      description: Normalized thrust the calibrated cable push never commands above (below PX4's thrust saturation).
+      description: Normalized thrust the calibrated cable push never commands above (below PX4's thrust saturation). Runtime-editable; read at the start of each cable landing and each push of HoverOnCable.
+    cable_push_rise_guard_contact_allowance_m:
+      type: float
+      value: 0.15
+      min: 0.0
+      max: /control/maneuver_controller/cable_push_rise_guard_max_rise_m
+      description: "Rise (m) above the start of the cable landing's latch push within which the rise guard ignores the rise speed: contact is declared from the conductor estimate, up to about 0.13 m before the gripper touches (SIM 2026-12-10). The rise guard only ends the push (ramp down to hover); it never fails the landing by itself. Runtime-editable; read at the start of each cable landing."
+    cable_push_rise_guard_max_rise_velocity_m_s:
+      type: float
+      value: 0.3
+      min: 0.1
+      max: 1.0
+      description: "Climb rate (m/s, held 0.1 s, above the contact allowance) at which the cable landing's rise guard ends the latch push (ramp down to hover): nothing holds the vehicle at the conductor. Runtime-editable; read at the start of each cable landing."
+    cable_push_rise_guard_max_rise_m:
+      type: float
+      value: 0.3
+      min: 0.05
+      max: 1.0
+      description: "Rise (m) above the start of the cable landing's latch push at which the rise guard ends the push (ramp down to hover). Runtime-editable; read at the start of each cable landing."
     maneuver_wait_for_execute_poll_ms:
       type: int
       value: 100
@@ -431,7 +444,7 @@ control:
       value: 0.03
       min: -0.1
       max: 0.2
-      description: Cable gripper frame height (m) at or below which the cable landing freezes its conductor estimate; from there the offset sensor no longer sees the conductor, so the landing steers to the last estimate with its own odometry.
+      description: "Cable gripper frame height (m) at or below which the cable landing freezes its conductor estimate and starts the latch push (contact); from there the offset sensor no longer sees the conductor, so the landing steers to the last estimate with its own odometry. Runtime-editable; read at the start of each cable landing."
     cable_landing_reached_position_euclidean_distance_threshold:
       type: float
       value: 0.1
@@ -440,8 +453,27 @@ control:
     cable_landing_line_pid_ascent_velocity:
       type: float
       value: 0.10
-      min: 0.01
+      min: /control/maneuver_controller/cable_landing_stall_min_commanded_ascent
       max: 0.50
+      description: "Climb rate (m/s) the cable landing's line PID commands toward the conductor while the cross error is centred; off centre it climbs at cable_landing_stall_min_commanded_ascent."
+    cable_landing_stall_min_commanded_ascent:
+      type: float
+      value: 0.05
+      min: 0.01
+      max: /control/maneuver_controller/cable_landing_line_pid_ascent_velocity
+      description: "Floor (m/s) of the climb rate the cable landing's line PID commands, also while it centres on the conductor, so the climb always makes progress; a stall is judged only at a commanded climb of at least this. Runtime-editable; read at the start of each cable landing."
+    cable_landing_stall_velocity_fraction:
+      type: float
+      value: 0.5
+      min: 0.1
+      max: 0.9
+      description: "The cable landing's climb stalls (contact: the latch push starts) when the measured climb rate stays below this fraction of the commanded one for cable_landing_stall_hold_s near the conductor. Runtime-editable; read at the start of each cable landing."
+    cable_landing_stall_hold_s:
+      type: float
+      value: 0.3
+      min: 0.1
+      max: 2.0
+      description: "Seconds the cable landing's climb must stay stalled (cable_landing_stall_velocity_fraction) before the latch push starts. Runtime-editable; read at the start of each cable landing."
     cable_landing_line_pid_max_along_velocity:
       type: float
       value: 0.08
@@ -536,88 +568,76 @@ control:
       type: bool
       value: false
       constant: true
+    cable_latch_use_closed_window:
+      type: bool
+      value: false
+      description: "false: the first fresh CLOSED frame from the board confirms a cable latch. true: a latch needs a run of CLOSED frames (cable_latch_confirm_min_frames over cable_latch_confirm_min_duration_s). Either way any OPEN frame or a stale status afterwards is a latch loss. The same rule in Core and Mission; read when a CLOSED run begins."
     cable_latch_confirm_min_frames:
       type: int
       value: 4
       min: 2
       max: 20
-      constant: true
-      description: "Consecutive CLOSED gripper status frames (no OPEN in between, no stale gap) that confirm a cable latch; at least 2 whatever is set. 2026-12-08: the board reported CLOSED for 1 and 3 frames while the gripper touched the conductor without retaining it."
+      description: "With cable_latch_use_closed_window: consecutive CLOSED gripper status frames (no OPEN in between, no stale gap) that confirm a cable latch; at least 2 whatever is set. Read when a CLOSED run begins."
     cable_latch_confirm_min_duration_s:
       type: float
       value: 2.5
       min: 1.5
       max: 20.0
-      constant: true
-      description: "Seconds between the first and the last of the consecutive CLOSED frames that confirm a cable latch; at least 1.5 whatever is set."
-    cable_latch_require_charging:
-      type: bool
-      value: true
-      constant: true
-      description: "A cable latch also needs the charger to show the conductor's power: a fresh CHARGING status with the last two charging power samples of the CLOSED run at or above cable_latch_min_charging_power_w and on a plateau, or a fresh FULLY_CHARGED status. Every genuine latch of 2026-12-08 started charging one frame after CLOSED; the false ones never did."
-    cable_latch_min_charging_power_w:
-      type: float
-      value: 5.0
-      min: 0.5
-      max: 200.0
-      constant: true
-      description: "Charging power (W, as published: the board's 3-frame average) the last two samples of a CLOSED run must reach for a cable latch with cable_latch_require_charging."
-    cable_latch_charging_plateau_tolerance:
-      type: float
-      value: 0.2
-      min: 0.02
-      max: 1.0
-      constant: true
-      description: "Largest relative change between the last two charging power samples of a CLOSED run that counts as a plateau (a rising power is not yet a latch)."
+      description: "With cable_latch_use_closed_window: seconds between the first and the last of the consecutive CLOSED frames that confirm a cable latch; at least 1.5 whatever is set. Read when a CLOSED run begins."
     cable_landing_latch_push_timeout_s:
       type: float
       value: 6.0
       min: 1.0
       max: 20.0
-      constant: true
-      description: "Seconds the cable landing pushes up against the conductor after contact (cable_push_thrust_over_hover x the measured hover thrust, capped at cable_push_max_thrust) without a CLOSED frame before it aborts and holds position."
+      description: "Seconds the cable landing pushes up against the conductor after contact (cable_push_thrust_over_hover x the measured hover thrust, capped at cable_push_max_thrust) without a CLOSED frame before it stops pushing and re-checks the gripper (CLOSED: the cable hold check, otherwise the landing fails and holds position). Runtime-editable; read at the start of each cable landing."
+    cable_latch_min_push_s:
+      type: float
+      value: 2.0
+      min: 0.0
+      max: 10.0
+      description: "Seconds the cable landing keeps pushing after the first CLOSED frame once the latch is confirmed; then the latest frame must still be CLOSED (any OPEN aborts the push). Runtime-editable; read at the start of each cable landing."
     cable_hold_check_stages:
       type: int
       value: 4
       min: 1
       max: 10
-      constant: true
-      description: "Thrust reduction stages of the cable hold check, from hover thrust down to cable_hold_check_min_thrust_fraction x hover thrust, before the cable landing succeeds (and PX4 Land may follow)."
+      description: "Thrust reduction stages of the cable hold check, from hover thrust down to cable_hold_check_min_thrust_fraction x hover thrust, before the cable landing succeeds (and PX4 Land may follow). Runtime-editable; read at the start of each cable landing."
     cable_hold_check_min_thrust_fraction:
       type: float
       value: 0.8
       min: 0.5
       max: 0.95
-      constant: true
-      description: "Fraction of the hover thrust (measured in free flight before the landing) the last cable hold check stage commands; the conductor must carry the rest."
+      description: "Fraction of the hover thrust (measured in free flight before the landing) the last cable hold check stage commands; the conductor must carry the rest. Runtime-editable; read at the start of each cable landing."
     cable_hold_check_stage_duration_s:
       type: float
       value: 0.5
       min: 0.2
       max: 3.0
-      constant: true
-      description: "Seconds of each cable hold check stage (and of the settle stage at hover thrust before them)."
+      description: "Seconds of each cable hold check stage (and of the settle stage at hover thrust before them). Runtime-editable; read at the start of each cable landing."
     cable_hold_check_final_hold_s:
       type: float
       value: 1.0
       min: 0.5
       max: 5.0
-      constant: true
-      description: "Seconds of the last cable hold check stage, at cable_hold_check_min_thrust_fraction x hover thrust."
+      description: "Seconds of the last cable hold check stage, at cable_hold_check_min_thrust_fraction x hover thrust. Runtime-editable; read at the start of each cable landing."
     cable_hold_check_max_sink_m:
       type: float
-      value: 0.05
+      value: 0.15
       min: 0.01
-      max: 0.2
-      constant: true
-      description: "Largest sink (m) below the height at the end of the settle stage during the cable hold check; more fails the landing (hold position, no Land)."
+      max: 0.5
+      description: "Largest sink (m) below the height at the end of the settle stage during the cable hold check; more fails the check (then the gripper is re-checked: CLOSED restarts the check, at most cable_hold_check_max_reentries times). Runtime-editable; read at the start of each cable landing."
     cable_hold_check_max_sink_velocity_m_s:
       type: float
-      value: 0.15
+      value: 0.3
       min: 0.05
-      max: 0.5
-      constant: true
-      description: "Largest sink velocity (m/s, for 0.1 s) during the cable hold check; more fails the landing (hold position, no Land)."
+      max: 1.0
+      description: "Largest sink velocity (m/s, for 0.1 s, unfiltered) during the cable hold check; more fails the check (then the gripper is re-checked: CLOSED restarts the check, at most cable_hold_check_max_reentries times). Runtime-editable; read at the start of each cable landing."
+    cable_hold_check_max_reentries:
+      type: int
+      value: 2
+      min: 0
+      max: 5
+      description: "Times a cable landing restarts from the cable hold check when the gripper still reports CLOSED at a failure (push timeout, rise guard without a latch, a failed hold check); after that, or with the gripper not CLOSED, the landing fails. Runtime-editable; read at the start of each cable landing."
     cable_takeoff_max_target_cable_distance:
       type: float
       value: 2.0
