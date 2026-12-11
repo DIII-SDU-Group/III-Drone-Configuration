@@ -670,6 +670,12 @@ control:
       value: 0.5
       min: 0.0
       max: 5.0
+    object_min_standoff_m:
+      type: float
+      value: 0.5
+      min: 0.0
+      max: /behavior/target_cable_distance
+      description: Fly-to-object and hover-by-object refuse a target closer to the object than this (the length of the target's target_transform translation); a zero transform would put the aircraft on the object. At most /behavior/target_cable_distance, the mission trees' stand-off. Read at every goal.
   dt:
     type: float
     value: 0.2
