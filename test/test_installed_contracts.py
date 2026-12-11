@@ -50,6 +50,35 @@ def _copy_contract(tmp_path: Path, name: str) -> Path:
     return target
 
 
+# The contract layout CMakeLists.txt captures from the sources (configure_file).
+PACKAGE_ROOT = Path(__file__).resolve().parents[1]
+SOURCE_CONTRACT_LAYOUT = {
+    "package-manifest.json": "config/configuration_contract/package-manifest.json",
+    "configuration-package.schema.json": "config/configuration_contract/configuration-package.schema.json",
+    "profiles.json": "config/configuration_contract/profiles.json",
+    "migrations.json": "config/configuration_contract/migrations.json",
+    "schema/parameter_manifest.yaml": "config/parameters/parameter_manifest.yaml",
+    "tracked_defaults/real/default.yaml": "config/parameter_sets/real/tracked/default.yaml",
+    "tracked_defaults/sim/default.yaml": "config/parameter_sets/sim/tracked/default.yaml",
+}
+
+
+def test_the_source_package_manifest_matches_the_source_artifacts(tmp_path: Path) -> None:
+    """A change of the parameter manifest or a tracked default needs the package
+    manifest regenerated (artifact SHA-256 and manifest_id); otherwise every
+    boot refuses with "configuration artifact hash mismatch". Checked on the
+    sources, without a build (the installed-layout test skips when the install
+    is not built from this checkout)."""
+    cmake = (PACKAGE_ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+    for installed, source in SOURCE_CONTRACT_LAYOUT.items():
+        assert source in cmake and installed.split("/")[-1] in cmake, (installed, source)
+        target = tmp_path / installed
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(PACKAGE_ROOT / source, target)
+    result = load_installed_contract(tmp_path)
+    assert isinstance(result.contract, InstalledConfigurationContract)
+
+
 def test_installed_contract_authenticates_profiles_defaults_and_artifacts() -> None:
     root = resolve_installed_contract_root()
     result = load_installed_contract(root)
