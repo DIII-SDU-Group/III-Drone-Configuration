@@ -3025,6 +3025,20 @@ class ConfigurationServer(Node):
 # daemon's stop timeout for this service is longer (system_spec).
 STOP_WRITE_DRAIN_TIMEOUT_SEC = 15.0
 
+# The server's callbacks block on purpose: a public service (cb_group) and the
+# graph reconciliation (reconcile_cb_group) each wait for managed nodes'
+# parameter-service responses, and those responses (client_cb_group) need a
+# thread of their own; the heartbeat and the arming-hold replies a fourth, so
+# they keep running while both waits are under way. Exactly that many threads,
+# not one per CPU (rclpy's default): a larger pool only adds threads contending
+# for the GIL (N63, 2026-12-11).
+EXECUTOR_THREADS = 4
+
+
+def create_executor() -> MultiThreadedExecutor:
+    """The executor the server must spin on (see EXECUTOR_THREADS)."""
+    return MultiThreadedExecutor(num_threads=EXECUTOR_THREADS)
+
 
 def main(args=None) -> int:
     """Run the server until SIGTERM or SIGINT; 1 when it cannot initialize.
@@ -3057,7 +3071,7 @@ def main(args=None) -> int:
             rclpy.shutdown()
         return 1
 
-    executor = MultiThreadedExecutor(num_threads=4)
+    executor = create_executor()
     executor.add_node(node)
     closer: Optional[threading.Thread] = None
     try:
@@ -3076,8 +3090,6 @@ def main(args=None) -> int:
                     closer.start()
                 elif not closer.is_alive():
                     break
-                continue
-            time.sleep(0.02)
     finally:
         node.begin_shutdown()
         executor.shutdown()

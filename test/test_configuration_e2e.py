@@ -15,6 +15,7 @@ from rclpy.parameter import Parameter, parameter_value_to_python
 
 from iii_drone_interfaces.srv import GetDeclaredParameters, LoadParameters, SaveParameters, SetParameterFromGC
 from iii_drone_configuration.configuration_server_node import ConfigurationServer
+from iii_drone_configuration.configuration_server_node import create_executor as create_server_executor
 from iii_drone_configuration.configurator import Configurator
 
 from conftest import TEST_SCHEMA_FILE, write_bootstrap_parameter_file
@@ -50,7 +51,8 @@ def _resolve_cpp_test_executable() -> Path:
 
 class ExecutorHarness:
     def __init__(self, server):
-        self.executor = executors.MultiThreadedExecutor()
+        # The server's own executor (its blocking callbacks need its threads).
+        self.executor = create_server_executor()
         self.nodes = []
         self.server = server
         self.executor.add_node(server)
