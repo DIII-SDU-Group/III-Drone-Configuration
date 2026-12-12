@@ -722,6 +722,12 @@ control:
       value: 50000
       min: 1000
       max: 500000
+    cable_aware_planning_time_limit_s:
+      type: float
+      value: 5.0
+      min: 0.5
+      max: 60.0
+      description: The longest a cable-aware fly-to may plan before its flight starts. The vehicle holds where planning began (or the predecessor's rest command) meanwhile; a plan that takes longer fails the goal with its duration, and the maneuver controller fails the goal when no answer arrives 2 s after this limit. Read at every plan.
   trajectory_interpolator:
     interpolation_avg_velocity_m_s:
       type: float
