@@ -309,6 +309,7 @@ control:
       value: 0.7
       min: /control/maneuver_controller/reached_position_euclidean_distance_threshold
       max: 5.0
+      description: Radius (m) of a blended corner of a FlyToPosition chain or a FollowWaypointPath (a goal's own radius overrides it). PowerlineWaypointProvider also places the corridor boundary waypoint at least this far outside the corridor band, so the boundary corner blends instead of stopping.
     straight_path_min_cable_distance_m:
       type: float
       value: 1.0
@@ -1089,6 +1090,7 @@ behavior:
     value: 3.0
     min: 0.5
     max: 5.0
+    description: Half-width (m) of the corridor band, measured across the corridor from the middle point (halfway across the largest lateral gap between adjacent stored conductors). A start within it is inside the corridor; the boundary waypoint lies outside it by the horizontal clearance from the outer conductor, and at least by the blend radius plus twice the arrival tolerance.
   gripper_alignment_corridor_tolerance_rad:
     type: float
     value: 0.35
