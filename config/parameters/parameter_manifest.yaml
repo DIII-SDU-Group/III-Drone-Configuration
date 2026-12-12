@@ -250,7 +250,7 @@ control:
       value: 1.0
       min: 0.2
       max: 3.0
-      description: Ramp rate (m/s^3) of the cable push acceleration while PX4 applies the push. Runtime-editable; read at the start of each cable landing and each push of HoverOnCable.
+      description: Ramp rate (m/s^3) of the cable push acceleration while PX4 applies the push, capped by the rate the mission executor's reference continuity envelope admits at its setpoint period (about 1.9 m/s^3 with the defaults; docs/charger-gripper-safety.md). Runtime-editable; read at the start of each cable landing and each push of HoverOnCable.
     cable_push_start_timeout_s:
       type: float
       value: 8.0
