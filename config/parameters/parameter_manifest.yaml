@@ -1090,7 +1090,7 @@ behavior:
     value: 3.0
     min: 0.5
     max: 5.0
-    description: Half-width (m) of the corridor band, measured across the corridor from the middle point (halfway across the largest lateral gap between adjacent stored conductors). A start within it is inside the corridor; the boundary waypoint lies outside it by the horizontal clearance from the outer conductor, and at least by the blend radius plus twice the arrival tolerance.
+    description: Half-width (m) of the corridor band, measured across the corridor from the band centre (the middle of the stored conductors' full sideways spread, which a few centimetres of overview noise move by at most as much). A start within it is inside the corridor; the boundary waypoint lies outside it by the horizontal clearance from the outer conductor, and at least by the blend radius plus twice the arrival tolerance.
   gripper_alignment_corridor_tolerance_rad:
     type: float
     value: 0.35
