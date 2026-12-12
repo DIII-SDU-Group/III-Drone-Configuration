@@ -315,6 +315,18 @@ control:
       min: 0.0
       max: 5.0
       description: The straight-path conductor guard. A FlyToPosition goal, or a FollowWaypointPath's entry leg to its first waypoint, is refused when its straight leg passes a conductor of the stored powerline overview closer than this (or closer than the leg's nearer end, when it starts or ends that close), in metres; 0 disables it. Without a stored overview nothing is checked. CableAwareFlyToPosition plans around the conductors instead.
+    transit_following_error_limit_m:
+      type: float
+      value: 2.5
+      min: 0.0
+      max: 20.0
+      description: The in-transit following-error guard. A FlyToPosition, CableAwareFlyToPosition, FollowWaypointPath, FlyToObject or HoverByObject fails when the measured vehicle stays farther than this from the maneuver's reference for transit_following_error_duration_s, in metres (a vehicle held by an obstacle, such as an unmapped conductor or a tree, while its reference runs on); the vehicle then holds where it is. Not watched in terminal tracking, stops, cable landing, takeoff, latching, charging or hover on cable. Normal SIM and real flights stay below 0.4 m; 0 disables the guard.
+    transit_following_error_duration_s:
+      type: float
+      value: 2.0
+      min: 0.0
+      max: 30.0
+      description: How long the vehicle must stay farther than transit_following_error_limit_m from its reference before the in-transit following-error guard fails the maneuver, in seconds; 0 disables the guard.
     reached_yaw_error_threshold:
       type: float
       value: 0.0872665
