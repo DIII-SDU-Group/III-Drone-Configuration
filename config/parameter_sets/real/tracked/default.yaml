@@ -83,6 +83,9 @@
     /control/maneuver_controller/maneuver_evaluate_done_poll_ms: 50
     /control/maneuver_controller/reached_position_euclidean_distance_threshold: 0.2
     /control/maneuver_controller/fly_to_position_blend_radius: 1.0
+    # A straight FlyToPosition (and a waypoint path's entry leg) may not cross a
+    # stored conductor closer than this; cable_aware_fly_to_position plans around.
+    /control/maneuver_controller/straight_path_min_cable_distance_m: 1.0
     /control/maneuver_controller/reached_yaw_error_threshold: 0.0872665
     /control/maneuver_controller/minimum_target_altitude: 1.0
     /control/maneuver_controller/controlled_cancel_max_deceleration_m_s2: 0.5
