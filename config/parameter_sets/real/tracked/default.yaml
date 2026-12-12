@@ -54,6 +54,7 @@
     /perception/pl_mapper/overwrite_non_FOV_line_positions_from_inter_pos: true
     /control/maneuver_controller/ground_estimate_window_size: 10
     /control/maneuver_controller/ground_estimate_update_period_ms: 50
+    /control/maneuver_controller/ground_estimate_max_rise_m: 1.0
     /control/maneuver_controller/landed_altitude_threshold: 0.1
     /control/maneuver_controller/on_cable_max_euc_distance: 0.1
     /control/maneuver_controller/combined_drone_awareness_pub_period_ms: 500

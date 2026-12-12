@@ -155,6 +155,12 @@ control:
       min: 10
       max: 1000
       constant: true
+    ground_estimate_max_rise_m:
+      type: float
+      value: 1.0
+      min: 0.0
+      max: 10.0
+      description: The ground estimate is where the vehicle last rested disarmed on the ground, off the cable (Core has no terrain model). A rest after a flight more than this above the estimate is not learned as ground, because the vehicle is then on a conductor, a pylon or a structure (a PX4 Land onto it); the estimate keeps the ground it had and the maneuver controller logs a WARN with the rest. A lower rest, or a rest the vehicle was carried to by hand without arming, is always learned. In metres; 0 learns every rest off the cable (the rule before 2026-12-12).
     landed_altitude_threshold:
       type: float
       value: 0.1
