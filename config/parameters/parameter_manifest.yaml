@@ -412,16 +412,19 @@ control:
     cable_landing_safety_margin_max_xy_velocity:
       type: float
       value: 0.5
+      description: Cable landing approach, inside cable_landing_safety_zone_radius of the conductor until contact (m/s). The vehicle's horizontal velocity across the conductor above this fails the landing, so the gripper never meets the conductor sideways. From contact on (the latch phase) it no longer applies; the V gate, the rise guard and the latch decide the push. Runtime-editable, read on each check. Data 2026-12-13 (soak-4b S018) - at most 0.042 m/s in 402 windless SIM approaches and 0.18 m/s in the two windy 12-08 field approaches; up to 0.57 m/s from the aircraft swinging on a latched gripper before its first CLOSED frame.
       min: 0.1
       max: 5.0
     cable_landing_safety_margin_max_yaw_error:
       type: float
       value: 0.314159265
+      description: Cable landing approach, inside cable_landing_safety_zone_radius of the conductor until contact (rad). A yaw error to the conductor's axis above this fails the landing. From contact on (the latch phase) it no longer applies. Runtime-editable, read on each check.
       min: 0.1
       max: 1.0
     cable_landing_safety_margin_max_yaw_rate:
       type: float
       value: 1.570796327
+      description: Cable landing approach, inside cable_landing_safety_zone_radius of the conductor until contact (rad/s). A yaw rate above this fails the landing. From contact on (the latch phase) it no longer applies. Runtime-editable, read on each check.
       min: 0.1
       max: 10.0
     cable_landing_safety_margin_max_negative_vertical_distance:
