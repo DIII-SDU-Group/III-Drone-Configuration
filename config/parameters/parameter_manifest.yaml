@@ -618,6 +618,12 @@ control:
       min: 1.0
       max: 20.0
       description: "Seconds the cable landing pushes up against the conductor after contact (cable_push_thrust_over_hover x the measured hover thrust, capped at cable_push_max_thrust) without a CLOSED frame before it stops pushing and re-checks the gripper (CLOSED: the cable hold check, otherwise the landing fails and holds position). Runtime-editable; read at the start of each cable landing."
+    cable_landing_board_fresh_frame_wait_s:
+      type: float
+      value: 1.5
+      min: 1.0
+      max: 5.0
+      description: "Seconds a decision about what the gripper holds after an event waits for a board frame received after it (the board reports at about 1 Hz, so a frame says nothing about a latch since; soak-4b S018). Core's pre-failure CLOSED re-check, when the board has sent no frame since contact and its last one is not a fresh CLOSED, ramps the push down to hover and waits this long for the next frame; still none: the gripper counts as not CLOSED and the landing fails. The release decision after a failed cable landing logs a board silent this long after the attempt as not known OPEN (it then opens only on PX4's own-thrust hover, else hands over at cable_landing_release_confirm_timeout_s). 1.5 board periods by default. Runtime-editable; read at use (every tick of the wait)."
     cable_latch_min_push_s:
       type: float
       value: 2.0

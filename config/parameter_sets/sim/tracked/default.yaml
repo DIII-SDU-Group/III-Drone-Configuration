@@ -154,6 +154,7 @@
     /control/maneuver_controller/cable_latch_confirm_min_duration_s: 2.5
     /control/maneuver_controller/cable_landing_latch_push_timeout_s: 6.0
     /control/maneuver_controller/cable_latch_min_push_s: 2.0
+    /control/maneuver_controller/cable_landing_board_fresh_frame_wait_s: 1.5
     /control/maneuver_controller/cable_hold_check_stages: 4
     /control/maneuver_controller/cable_hold_check_min_thrust_fraction: 0.8
     /control/maneuver_controller/cable_hold_check_stage_duration_s: 0.5
