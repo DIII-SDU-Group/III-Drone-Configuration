@@ -76,7 +76,7 @@
     /control/maneuver_controller/cable_push_takeoff_request_acceleration: 0.2
     /control/maneuver_controller/cable_push_jerk: 1.0
     /control/maneuver_controller/cable_push_start_timeout_s: 8.0
-    /control/maneuver_controller/cable_push_thrust_over_hover: 1.3
+    /control/maneuver_controller/cable_push_thrust_over_hover: 1.15
     /control/maneuver_controller/hover_on_cable_push_thrust_over_hover: 1.1
     /control/maneuver_controller/cable_push_max_thrust: 0.95
     # The cable landing's rise guard ends the latch push (ramp down to
@@ -86,7 +86,7 @@
     /control/maneuver_controller/cable_push_rise_guard_max_rise_m: 0.3
     /control/maneuver_controller/maneuver_wait_for_execute_poll_ms: 100
     /control/maneuver_controller/maneuver_evaluate_done_poll_ms: 50
-    /control/maneuver_controller/reached_position_euclidean_distance_threshold: 0.2
+    /control/maneuver_controller/reached_position_euclidean_distance_threshold: 0.25
     /control/maneuver_controller/fly_to_position_blend_radius: 1.0
     # A straight FlyToPosition (and a waypoint path's entry leg) may not cross a
     # stored conductor closer than this; cable_aware_fly_to_position plans around.
@@ -161,17 +161,17 @@
     /control/maneuver_controller/cable_latch_confirm_min_frames: 4
     /control/maneuver_controller/cable_latch_confirm_min_duration_s: 2.5
     /control/maneuver_controller/cable_landing_latch_push_timeout_s: 6.0
-    /control/maneuver_controller/cable_latch_min_push_s: 2.0
+    /control/maneuver_controller/cable_latch_min_push_s: 1.0
     /control/maneuver_controller/cable_landing_board_fresh_frame_wait_s: 1.5
-    /control/maneuver_controller/cable_hold_check_stages: 4
+    /control/maneuver_controller/cable_hold_check_stages: 2
     /control/maneuver_controller/cable_hold_check_min_thrust_fraction: 0.8
     /control/maneuver_controller/cable_hold_check_stage_duration_s: 0.5
-    /control/maneuver_controller/cable_hold_check_final_hold_s: 1.0
+    /control/maneuver_controller/cable_hold_check_final_hold_s: 0.5
     /control/maneuver_controller/cable_hold_check_max_sink_m: 0.15
     /control/maneuver_controller/cable_hold_check_max_sink_velocity_m_s: 0.3
     /control/maneuver_controller/cable_hold_check_max_reentries: 2
     /control/maneuver_controller/cable_takeoff_max_target_cable_distance: 2.0
-    /control/maneuver_controller/cable_takeoff_reached_pose_norm_threshold: 0.15
+    /control/maneuver_controller/cable_takeoff_reached_pose_norm_threshold: 0.25
     /control/maneuver_controller/cable_takeoff_reached_hold_s: 0.5
     /control/maneuver_controller/generate_trajectories_poll_period_ms: 5
     /control/maneuver_controller/generate_trajectories_timeout_ms: 1000
@@ -213,7 +213,7 @@
     /payload/charger_gripper/status_timer_period_ms: 100
     /payload/charger_gripper/battery_voltage_average_frames: 5
     /payload/charger_gripper/charging_power_average_frames: 3
-    /payload/charger_gripper/board_threshold_high_mode3_mode1: 2120
+    /payload/charger_gripper/board_threshold_high_mode3_mode1: 2350
     /payload/charger_gripper/board_threshold_low_mode3_mode1: 2000
     /payload/charger_gripper/board_charger_power_threshold: 50
     /mission/use_nans_when_hovering: true

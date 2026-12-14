@@ -41,7 +41,7 @@ def test_cable_takeoff_pose_norm_threshold_is_profile_scoped_and_consistent():
             (CONFIG / "parameter_sets" / profile / "tracked" / "default.yaml").read_text()
         )["/**"]["ros__parameters"]
         profile_values[profile] = values[PARAMETER]
-    assert profile_values == {"sim": 0.15, "real": 0.15}
+    assert profile_values == {"sim": 0.15, "real": 0.25}
 
     controller = (CORE / "src/control/maneuver_controller_node/maneuver_controller_node.cpp").read_text()
     assert f'DeclareParameter("{PARAMETER}"' in controller
