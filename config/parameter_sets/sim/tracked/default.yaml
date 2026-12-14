@@ -169,6 +169,9 @@
     /control/maneuver_controller/cable_takeoff_max_target_cable_distance: 2.0
     /control/maneuver_controller/cable_takeoff_reached_pose_norm_threshold: 0.15
     /control/maneuver_controller/cable_takeoff_reached_hold_s: 1.5
+    /control/maneuver_controller/waypoint_path_start_tolerance_m: 0.3
+    /control/maneuver_controller/mission_end_arrival_distance_m: 0.3
+    /control/maneuver_controller/mission_end_arrival_max_speed_m_s: 0.2
     /control/maneuver_controller/generate_trajectories_poll_period_ms: 5
     /control/maneuver_controller/generate_trajectories_timeout_ms: 1000
     /control/maneuver_controller/fly_to_object_target_low_pass_time_constant_s: 1.0

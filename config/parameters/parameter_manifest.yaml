@@ -712,6 +712,24 @@ control:
       min: 0.0
       max: 3.0
       description: How long CableTakeoff must hold its clearance target (within cable_takeoff_reached_pose_norm_threshold, tracking) before it succeeds (s). Runtime-editable; read at every evaluation.
+    waypoint_path_start_tolerance_m:
+      type: float
+      value: 0.3
+      min: 0.0
+      max: 0.5
+      description: A FollowWaypointPath that starts within this distance of its first waypoint, a Stop, does not stop there (no zero-length rest; other stops stay), and a route pre-planned during CableTakeoff is used when the path starts within this distance of the take-off's frozen target (else it is planned again) (m). 0 disables both. Runtime-editable; read at every path start.
+    mission_end_arrival_distance_m:
+      type: float
+      value: 0.3
+      min: 0.05
+      max: 1.0
+      description: The mission's final maneuver (FollowWaypointPath mission_end_arrival, Leave Cable's return to the initial position) completes within this distance of its endpoint once the path has been streamed to its end; PX4 Hold takes over (m). Stops near the line keep reached_position_euclidean_distance_threshold and the settle. Runtime-editable.
+    mission_end_arrival_max_speed_m_s:
+      type: float
+      value: 0.2
+      min: 0.05
+      max: 0.5
+      description: The mission's final maneuver completes only below this speed (m/s), with mission_end_arrival_distance_m. Runtime-editable.
     generate_trajectories_poll_period_ms:
       type: int
       value: 5
