@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import json
+import time
 from threading import Lock
 from typing import Callable, Dict, List, Optional
 
@@ -12,9 +14,33 @@ from rclpy import lifecycle
 from rclpy.qos import QoSProfile
 from rcl_interfaces.msg import ParameterEvent, SetParametersResult
 from std_msgs.msg import String
+from std_srvs.srv import Trigger
 
 from .configuration import Configuration, ConfigurationEntry
 from .schema_utils import resolve_schema_file
+
+
+###############################################################################
+# Read tracking
+###############################################################################
+
+
+class _ReadRecord:
+    """Freshness bookkeeping of one parameter (docs/configuration-system.md)."""
+
+    __slots__ = ("constant", "reads", "last_read_ns", "changes", "last_change_ns", "reads_at_change")
+
+    def __init__(self, constant: bool):
+        self.constant = constant
+        self.reads = 0
+        self.last_read_ns = 0
+        self.changes = 0
+        self.last_change_ns = 0
+        self.reads_at_change = 0
+
+
+def _age_s(now_ns: int, then_ns: int) -> Optional[float]:
+    return None if then_ns == 0 else round((now_ns - then_ns) * 1.0e-9, 3)
 
 
 ###############################################################################
@@ -41,6 +67,11 @@ class Configurator:
         self._managed_parameter_names: List[str] = []
         self.is_cleaned_up = False
         self._managed_node_announced = False
+        # Read tracking has its own lock: rclpy calls post-set callbacks from
+        # declare_parameter, which runs under parameters_mutex.
+        self._read_lock = Lock()
+        self._read_records: Dict[str, _ReadRecord] = {}
+        self._created_ns = time.monotonic_ns()
 
         self.schema_file_path = resolve_schema_file()
         try:
@@ -63,6 +94,13 @@ class Configurator:
             String,
             "/configuration/configuration_server/managed_node_available",
             10,
+        )
+        self._post_set_callback = self._post_set_parameters_callback
+        self.node.add_post_set_parameters_callback(self._post_set_callback)
+        self._read_report_service = self.node.create_service(
+            Trigger,
+            "~/parameter_read_report",
+            self._read_report_callback,
         )
 
     def _announce_managed_node(self) -> None:
@@ -112,6 +150,17 @@ class Configurator:
             self.node.destroy_publisher(self._announcement_publisher)
             self._announcement_publisher = None
 
+        if self._post_set_callback is not None:
+            try:
+                self.node.remove_post_set_parameters_callback(self._post_set_callback)
+            except ValueError:  # silent: teardown or cleanup, best effort
+                pass
+            self._post_set_callback = None
+
+        if self._read_report_service is not None:
+            self.node.destroy_service(self._read_report_service)
+            self._read_report_service = None
+
         self.configurations.clear()
         self._managed_parameter_names.clear()
         self._native_core = None
@@ -123,7 +172,75 @@ class Configurator:
 
     def get_parameters(self, parameter_full_names: List[str]) -> List[rclpy.parameter.Parameter]:
         with self.parameters_mutex:
-            return [self.node.get_parameter(parameter_full_name) for parameter_full_name in parameter_full_names]
+            parameters = [self.node.get_parameter(parameter_full_name) for parameter_full_name in parameter_full_names]
+            self._record_reads(parameter_full_names)
+            return parameters
+
+    def _tracked_get(self, parameter_full_name: str) -> rclpy.parameter.Parameter:
+        parameter = self.node.get_parameter(parameter_full_name)
+        self._record_reads((parameter_full_name,))
+        return parameter
+
+    def _record_reads(self, parameter_full_names) -> None:
+        now_ns = time.monotonic_ns()
+        with self._read_lock:
+            for name in parameter_full_names:
+                record = self._read_records.get(name)
+                if record is not None:
+                    record.reads += 1
+                    record.last_read_ns = now_ns
+
+    def _post_set_parameters_callback(self, parameters: List[rclpy.parameter.Parameter]) -> None:
+        now_ns = time.monotonic_ns()
+        with self._read_lock:
+            for parameter in parameters:
+                record = self._read_records.get(parameter.name)
+                if record is not None:
+                    record.reads_at_change = record.reads
+                    record.last_change_ns = now_ns
+                    record.changes += 1
+
+    def read_report(self) -> dict:
+        """Parameter-freshness report of this node (same format as the C++ Configurator)."""
+        now_ns = time.monotonic_ns()
+        parameters = []
+        stale_after_change = []
+        read_once = []
+        never_read = []
+        with self._read_lock:
+            for name in sorted(self._read_records):
+                record = self._read_records[name]
+                read_since_change = record.changes == 0 or record.reads > record.reads_at_change
+                if not record.constant:
+                    if not read_since_change:
+                        stale_after_change.append(name)
+                    if record.reads == 1:
+                        read_once.append(name)
+                if record.reads == 0:
+                    never_read.append(name)
+                parameters.append({
+                    "name": name,
+                    "constant": record.constant,
+                    "reads": record.reads,
+                    "last_read_age_s": _age_s(now_ns, record.last_read_ns),
+                    "changes": record.changes,
+                    "last_change_age_s": _age_s(now_ns, record.last_change_ns),
+                    "read_since_change": read_since_change,
+                })
+        return {
+            "node": self.node.get_fully_qualified_name(),
+            "implementation": "python",
+            "since_configure_s": _age_s(now_ns, self._created_ns),
+            "parameters": parameters,
+            "stale_after_change": stale_after_change,
+            "read_once": read_once,
+            "never_read": never_read,
+        }
+
+    def _read_report_callback(self, request, response):
+        response.success = True
+        response.message = json.dumps(self.read_report(), separators=(",", ":"))
+        return response
 
     def get_configuration(self, configuration_name: str) -> Configuration:
         for configuration in self.configurations:
@@ -137,7 +254,7 @@ class Configurator:
                 configuration_name,
                 [(entry.full_name, self._parameter_type_value(entry.parameter_type)) for entry in entries],
             ),
-            parameter_getter=lambda full_name: self.node.get_parameter(full_name),
+            parameter_getter=self._tracked_get,
         )
         self.configurations.append(configuration)
         return configuration
@@ -204,6 +321,11 @@ class Configurator:
 
                 if name not in self._managed_parameter_names:
                     self._managed_parameter_names.append(name)
+                with self._read_lock:
+                    if name not in self._read_records:
+                        self._read_records[name] = _ReadRecord(
+                            bool(self._native_core.get_schema_entry(name).get("constant", False))
+                        )
 
     def parameter_event_callback(self, parameter_event: ParameterEvent):
         if parameter_event.node != self.node.get_fully_qualified_name():

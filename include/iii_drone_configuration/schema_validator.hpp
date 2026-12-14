@@ -46,9 +46,13 @@ public:
         bool allow_constant_override = false
     ) const;
 
+    // Validates every candidate value: first the names in first_names (the
+    // edited ones, so a refusal names the edited parameter), then the rest in
+    // name order.
     void ValidateParameterMap(
         const std::unordered_map<std::string, rclcpp::ParameterValue> & candidate_values,
-        bool allow_constant_override = false
+        bool allow_constant_override = false,
+        const std::vector<std::string> & first_names = {}
     ) const;
 
     static rclcpp::ParameterType ParameterTypeFromString(const std::string & parameter_type_string);

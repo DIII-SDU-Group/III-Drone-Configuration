@@ -13,9 +13,14 @@ perception:
     canny_kernel_size:
       type: int
       value: 3
-    n_lines_include:
-      type: int
-      value: 8
+    image_transport:
+      type: string
+      value: raw
+      options:
+      - raw
+      - compressed
+      constant: true
+      description: Cable camera image transport. compressed (lossless PNG) where frames cross a network link (the simulated camera in SIM and HIL); raw for the on-board camera.
   pl_dir_computer:
     kf_r:
       type: float
@@ -84,6 +89,36 @@ perception:
       type: float
       value: 3.0
       min: 0.1
+    point_cluster_radius:
+      type: float
+      value: 0.6
+      min: 0.0
+    new_line_exclusion_radius:
+      type: float
+      value: 1.0
+      min: 0.0
+    body_exclusion_boxes:
+      type: float_array
+      value:
+      - -0.12
+      - -0.07
+      - 0.03
+      - 0.12
+      - 0.1
+      - 0.25
+      - 0.04
+      - -0.12
+      - 0.13
+      - 0.36
+      - 0.08
+      - 0.4
+      - -0.38
+      - -0.07
+      - 0.03
+      - -0.16
+      - 0.12
+      - 0.4
+      description: Boxes in the drone frame whose radar returns are the aircraft itself (gripper, GNSS antennas) and are dropped before the PL mapper, 6 values per box [min_x, min_y, min_z, max_x, max_y, max_z] in metres; empty for none. A malformed list fails the mapper's configure step; at run time it keeps the boxes in use.
     predict_callback_period_ms:
       type: int
       value: 25
@@ -120,31 +155,40 @@ control:
       min: 10
       max: 1000
       constant: true
-    ground_estimate_initial_delay_s:
+    ground_estimate_max_rise_m:
       type: float
-      value: 2.0
-      min: 0.1
+      value: 1.0
+      min: 0.0
       max: 10.0
-      constant: true
+      description: The ground estimate is where the vehicle last rested disarmed on the ground, off the cable (Core has no terrain model). A rest after a flight more than this above the estimate is not learned as ground, because the vehicle is then on a conductor, a pylon or a structure (a PX4 Land onto it); the estimate keeps the ground it had and the maneuver controller logs a WARN with the rest. A lower rest, or a rest the vehicle was carried to by hand without arming, is always learned. In metres; 0 learns every rest off the cable (the rule before 2026-12-12).
+    hover_thrust_meter_max_speed:
+      type: float
+      value: 0.3
+      min: 0.05
+      max: 1.0
+      description: The hover thrust meter counts free flight as steady while the vehicle is slower than this (m/s). Outdoors in wind 0.1 m/s is never held (field 2026-12-14). Runtime-editable; read at every sample.
+    hover_thrust_meter_max_vertical_speed:
+      type: float
+      value: 0.15
+      min: 0.02
+      max: 0.5
+      description: The hover thrust meter counts free flight as steady while the vertical speed is below this (m/s). Runtime-editable; read at every sample.
+    hover_thrust_meter_min_steady_s:
+      type: float
+      value: 1.0
+      min: 0.3
+      max: 5.0
+      description: How long steady free flight must last before the hover thrust meter takes its mean thrust as the hover thrust (s). Without a measurement the cable landing and HoverOnCable size the push from PX4's own hover thrust. Runtime-editable; read at every sample.
     landed_altitude_threshold:
       type: float
       value: 0.1
       min: 0.1
       max: 1.0
-    landed_altitude_threshold_on_start:
-      type: float
-      value: 1.0
-      min: 0.1
-      max: 2.0
     on_cable_max_euc_distance:
       type: float
       value: 0.1
       min: /control/maneuver_controller/cable_landing_reached_position_euclidean_distance_threshold
       max: 0.5
-    fail_on_unable_to_locate:
-      type: bool
-      value: false
-      constant: true
     combined_drone_awareness_pub_period_ms:
       type: int
       value: 500
@@ -188,12 +232,6 @@ control:
       max: 5000
       constant: false
       description: Producer acknowledgement deadline and DDS reference lifespan.
-    reference_callback_provider_publish_period_ms:
-      type: int
-      value: 100
-      min: 10
-      max: 2000
-      constant: true
     maneuver_completion_token_acquisition_timeout_s:
       type: float
       value: 0.1
@@ -225,6 +263,60 @@ control:
       value: 0.0
       min: -3.1415
       max: 3.1415
+    cable_push_takeoff_request_acceleration:
+      type: float
+      value: 0.2
+      min: 0.05
+      max: 1.0
+      description: Upward acceleration (m/s^2) the cable push commands until PX4 applies it (airborne and commanding thrust); it only has to be upward so PX4 leaves its takeoff state machine. Runtime-editable; read at the start of each cable landing and each push of HoverOnCable.
+    cable_push_jerk:
+      type: float
+      value: 1.0
+      min: 0.2
+      max: 3.0
+      description: Ramp rate (m/s^3) of the cable push acceleration while PX4 applies the push, capped by the rate the mission executor's reference continuity envelope admits at its setpoint period (about 1.9 m/s^3 with the defaults; docs/charger-gripper-safety.md). Runtime-editable; read at the start of each cable landing and each push of HoverOnCable.
+    cable_push_start_timeout_s:
+      type: float
+      value: 8.0
+      min: 3.0
+      max: 30.0
+      description: Time (s) within which PX4 must apply the HoverOnCable push (report the vehicle airborne and command thrust) after it starts; otherwise the push fails and the vehicle stays on the cable. Runtime-editable; read at the start of each push.
+    cable_push_thrust_over_hover:
+      type: float
+      value: 1.3
+      min: 1.05
+      max: 1.8
+      description: Cable push thrust as a multiple of the hover thrust measured in free flight before the cable landing; the push acceleration is sized from it and the hover thrust PX4 assumes, so an untuned MPC_THR_HOVER does not change the push force. Runtime-editable; read at the start of each cable landing and each push of HoverOnCable.
+    hover_on_cable_push_thrust_over_hover:
+      type: float
+      value: 1.1
+      min: 1.02
+      max: 1.8
+      description: HoverOnCable's push (the Leave Cable pre-release push) as a multiple of the hover thrust measured in free flight (else PX4's own), separate from the landing's cable_push_thrust_over_hover. Runtime-editable; read at each push of HoverOnCable.
+    cable_push_max_thrust:
+      type: float
+      value: 0.95
+      min: 0.5
+      max: 1.0
+      description: Normalized thrust the calibrated cable push never commands above (below PX4's thrust saturation). Runtime-editable; read at the start of each cable landing and each push of HoverOnCable.
+    cable_push_rise_guard_contact_allowance_m:
+      type: float
+      value: 0.15
+      min: 0.0
+      max: /control/maneuver_controller/cable_push_rise_guard_max_rise_m
+      description: "Rise (m) above the start of the cable landing's latch push within which the rise guard ignores the rise speed: contact is declared from the conductor estimate, up to about 0.13 m before the gripper touches (SIM 2026-12-10). The rise guard only ends the push (ramp down to hover); it never fails the landing by itself. Runtime-editable; read at the start of each cable landing."
+    cable_push_rise_guard_max_rise_velocity_m_s:
+      type: float
+      value: 0.3
+      min: 0.1
+      max: 1.0
+      description: "Climb rate (m/s, held 0.1 s, above the contact allowance) at which the cable landing's rise guard ends the latch push (ramp down to hover): nothing holds the vehicle at the conductor. Runtime-editable; read at the start of each cable landing."
+    cable_push_rise_guard_max_rise_m:
+      type: float
+      value: 0.3
+      min: 0.05
+      max: 1.0
+      description: "Rise (m) above the start of the cable landing's latch push at which the rise guard ends the push (ramp down to hover). Runtime-editable; read at the start of each cable landing."
     maneuver_wait_for_execute_poll_ms:
       type: int
       value: 100
@@ -247,6 +339,25 @@ control:
       value: 0.7
       min: /control/maneuver_controller/reached_position_euclidean_distance_threshold
       max: 5.0
+      description: Radius (m) of a blended corner of a FlyToPosition chain or a FollowWaypointPath (a goal's own radius overrides it). PowerlineWaypointProvider also places the corridor boundary waypoint at least this far outside the corridor band, so the boundary corner blends instead of stopping.
+    straight_path_min_cable_distance_m:
+      type: float
+      value: 1.0
+      min: 0.0
+      max: 5.0
+      description: The straight-path conductor guard. A FlyToPosition goal, or a FollowWaypointPath's entry leg to its first waypoint, is refused when its straight leg passes a conductor of the stored powerline overview closer than this (or closer than the leg's nearer end, when it starts or ends that close), in metres; 0 disables it. Without a stored overview nothing is checked. CableAwareFlyToPosition plans around the conductors instead.
+    transit_following_error_limit_m:
+      type: float
+      value: 2.5
+      min: 0.0
+      max: 20.0
+      description: The in-transit following-error guard. A FlyToPosition, CableAwareFlyToPosition, FollowWaypointPath, FlyToObject or HoverByObject fails when the measured vehicle stays farther than this from the maneuver's reference for transit_following_error_duration_s, in metres (a vehicle held by an obstacle, such as an unmapped conductor or a tree, while its reference runs on); the vehicle then holds where it is. Not watched in terminal tracking, stops, cable landing, takeoff, latching, charging or hover on cable. Normal SIM and real flights stay below 0.4 m; 0 disables the guard.
+    transit_following_error_duration_s:
+      type: float
+      value: 2.0
+      min: 0.0
+      max: 30.0
+      description: How long the vehicle must stay farther than transit_following_error_limit_m from its reference before the in-transit following-error guard fails the maneuver, in seconds; 0 disables the guard.
     reached_yaw_error_threshold:
       type: float
       value: 0.0872665
@@ -325,16 +436,19 @@ control:
     cable_landing_safety_margin_max_xy_velocity:
       type: float
       value: 0.5
+      description: Cable landing approach, inside cable_landing_safety_zone_radius of the conductor until contact (m/s). The vehicle's horizontal velocity across the conductor above this fails the landing, so the gripper never meets the conductor sideways. From contact on (the latch phase) it no longer applies; the V gate, the rise guard and the latch decide the push. Runtime-editable, read on each check. Data 2026-12-13 (soak-4b S018) - at most 0.042 m/s in 402 windless SIM approaches and 0.18 m/s in the two windy 12-08 field approaches; up to 0.57 m/s from the aircraft swinging on a latched gripper before its first CLOSED frame.
       min: 0.1
       max: 5.0
     cable_landing_safety_margin_max_yaw_error:
       type: float
       value: 0.314159265
+      description: Cable landing approach, inside cable_landing_safety_zone_radius of the conductor until contact (rad). A yaw error to the conductor's axis above this fails the landing. From contact on (the latch phase) it no longer applies. Runtime-editable, read on each check.
       min: 0.1
       max: 1.0
     cable_landing_safety_margin_max_yaw_rate:
       type: float
       value: 1.570796327
+      description: Cable landing approach, inside cable_landing_safety_zone_radius of the conductor until contact (rad/s). A yaw rate above this fails the landing. From contact on (the latch phase) it no longer applies. Runtime-editable, read on each check.
       min: 0.1
       max: 10.0
     cable_landing_safety_margin_max_negative_vertical_distance:
@@ -377,24 +491,41 @@ control:
       value: 0.0
       min: 0.0
       max: 2.0
-    cable_landing_reference_truncate_radius:
+    cable_landing_gripper_capture_z:
       type: float
-      value: 0.25
-      min: 0.1
-      max: 1.0
+      value: 0.03
+      min: -0.1
+      max: 0.2
+      description: "Cable gripper frame height (m) at or below which the cable landing freezes its conductor estimate and starts the latch push (contact); from there the offset sensor no longer sees the conductor, so the landing steers to the last estimate with its own odometry. Runtime-editable; read at the start of each cable landing."
     cable_landing_reached_position_euclidean_distance_threshold:
       type: float
       value: 0.1
       min: 0.01
       max: 0.25
-    cable_landing_controller_type:
-      type: string
-      value: mpc
     cable_landing_line_pid_ascent_velocity:
       type: float
       value: 0.10
-      min: 0.01
+      min: /control/maneuver_controller/cable_landing_stall_min_commanded_ascent
       max: 0.50
+      description: "Climb rate (m/s) the cable landing's line PID commands toward the conductor while the cross error is centred; off centre it climbs at cable_landing_stall_min_commanded_ascent."
+    cable_landing_stall_min_commanded_ascent:
+      type: float
+      value: 0.05
+      min: 0.01
+      max: /control/maneuver_controller/cable_landing_line_pid_ascent_velocity
+      description: "Floor (m/s) of the climb rate the cable landing's line PID commands, also while it centres on the conductor, so the climb always makes progress; a stall is judged only at a commanded climb of at least this. Runtime-editable; read at the start of each cable landing."
+    cable_landing_stall_velocity_fraction:
+      type: float
+      value: 0.5
+      min: 0.1
+      max: 0.9
+      description: "The cable landing's climb stalls (contact: the latch push starts) when the measured climb rate stays below this fraction of the commanded one for cable_landing_stall_hold_s near the conductor. Runtime-editable; read at the start of each cable landing."
+    cable_landing_stall_hold_s:
+      type: float
+      value: 0.3
+      min: 0.1
+      max: 2.0
+      description: "Seconds the cable landing's climb must stay stalled (cable_landing_stall_velocity_fraction) before the latch push starts. Runtime-editable; read at the start of each cable landing."
     cable_landing_line_pid_max_along_velocity:
       type: float
       value: 0.08
@@ -489,14 +620,116 @@ control:
       type: bool
       value: false
       constant: true
+    cable_latch_use_closed_window:
+      type: bool
+      value: false
+      description: "false: the first fresh CLOSED frame from the board confirms a cable latch. true: a latch needs a run of CLOSED frames (cable_latch_confirm_min_frames over cable_latch_confirm_min_duration_s). Either way any OPEN frame or a stale status afterwards is a latch loss. The same rule in Core and Mission; read when a CLOSED run begins."
+    cable_latch_confirm_min_frames:
+      type: int
+      value: 4
+      min: 2
+      max: 20
+      description: "With cable_latch_use_closed_window: consecutive CLOSED gripper status frames (no OPEN in between, no stale gap) that confirm a cable latch; at least 2 whatever is set. Read when a CLOSED run begins."
+    cable_latch_confirm_min_duration_s:
+      type: float
+      value: 2.5
+      min: 1.5
+      max: 20.0
+      description: "With cable_latch_use_closed_window: seconds between the first and the last of the consecutive CLOSED frames that confirm a cable latch; at least 1.5 whatever is set. Read when a CLOSED run begins."
+    cable_landing_latch_push_timeout_s:
+      type: float
+      value: 6.0
+      min: 1.0
+      max: 20.0
+      description: "Seconds the cable landing pushes up against the conductor after contact (cable_push_thrust_over_hover x the measured hover thrust, capped at cable_push_max_thrust) without a CLOSED frame before it stops pushing and re-checks the gripper (CLOSED: the cable hold check, otherwise the landing fails and holds position). Runtime-editable; read at the start of each cable landing."
+    cable_landing_board_fresh_frame_wait_s:
+      type: float
+      value: 1.5
+      min: 1.0
+      max: 5.0
+      description: "Seconds a decision about what the gripper holds after an event waits for a board frame received after it (the board reports at about 1 Hz, so a frame says nothing about a latch since; soak-4b S018). Core's pre-failure CLOSED re-check, when the board has sent no frame since contact and its last one is not a fresh CLOSED, ramps the push down to hover and waits this long for the next frame; still none: the gripper counts as not CLOSED and the landing fails. The release decision after a failed cable landing logs a board silent this long after the attempt as not known OPEN (it then opens only on PX4's own-thrust hover, else hands over at cable_landing_release_confirm_timeout_s). 1.5 board periods by default. Runtime-editable; read at use (every tick of the wait)."
+    cable_latch_min_push_s:
+      type: float
+      value: 2.0
+      min: 0.0
+      max: 10.0
+      description: "Seconds the cable landing keeps pushing after the first CLOSED frame once the latch is confirmed; then the latest frame must still be CLOSED (any OPEN aborts the push). Runtime-editable; read at the start of each cable landing."
+    cable_hold_check_stages:
+      type: int
+      value: 4
+      min: 1
+      max: 10
+      description: "Thrust reduction stages of the cable hold check, from hover thrust down to cable_hold_check_min_thrust_fraction x hover thrust, before the cable landing succeeds (and PX4 Land may follow). Runtime-editable; read at the start of each cable landing."
+    cable_hold_check_min_thrust_fraction:
+      type: float
+      value: 0.8
+      min: 0.5
+      max: 0.95
+      description: "Fraction of the hover thrust (measured in free flight before the landing) the last cable hold check stage commands; the conductor must carry the rest. Runtime-editable; read at the start of each cable landing."
+    cable_hold_check_stage_duration_s:
+      type: float
+      value: 0.5
+      min: 0.2
+      max: 3.0
+      description: "Seconds of each cable hold check stage (and of the settle stage at hover thrust before them). Runtime-editable; read at the start of each cable landing."
+    cable_hold_check_final_hold_s:
+      type: float
+      value: 1.0
+      min: 0.5
+      max: 5.0
+      description: "Seconds of the last cable hold check stage, at cable_hold_check_min_thrust_fraction x hover thrust. Runtime-editable; read at the start of each cable landing."
+    cable_hold_check_max_sink_m:
+      type: float
+      value: 0.15
+      min: 0.01
+      max: 0.5
+      description: "Largest sink (m) below the height at the end of the settle stage during the cable hold check; more fails the check (then the gripper is re-checked: CLOSED restarts the check, at most cable_hold_check_max_reentries times). Runtime-editable; read at the start of each cable landing."
+    cable_hold_check_max_sink_velocity_m_s:
+      type: float
+      value: 0.3
+      min: 0.05
+      max: 1.0
+      description: "Largest sink velocity (m/s, for 0.1 s, unfiltered) during the cable hold check; more fails the check (then the gripper is re-checked: CLOSED restarts the check, at most cable_hold_check_max_reentries times). Runtime-editable; read at the start of each cable landing."
+    cable_hold_check_max_reentries:
+      type: int
+      value: 2
+      min: 0
+      max: 5
+      description: "Times a cable landing restarts from the cable hold check when the gripper still reports CLOSED at a failure (push timeout, rise guard without a latch, a failed hold check); after that, or with the gripper not CLOSED, the landing fails. Runtime-editable; read at the start of each cable landing."
     cable_takeoff_max_target_cable_distance:
       type: float
       value: 2.0
       min: /control/maneuver_controller/cable_takeoff_min_target_cable_distance
       max: 3.0
-    generate_trajectories_asynchronously_with_delay:
-      type: bool
-      value: true
+    cable_takeoff_reached_pose_norm_threshold:
+      type: float
+      value: 0.10
+      min: 0.05
+      max: 0.25
+    cable_takeoff_reached_hold_s:
+      type: float
+      value: 0.5
+      min: 0.0
+      max: 3.0
+      description: How long CableTakeoff must hold its clearance target (within cable_takeoff_reached_pose_norm_threshold, tracking) before it succeeds (s). Runtime-editable; read at every evaluation.
+    waypoint_path_start_tolerance_m:
+      type: float
+      value: 0.3
+      min: 0.0
+      max: 0.5
+      description: A FollowWaypointPath that starts within this distance of its first waypoint, a Stop, does not stop there (no zero-length rest; other stops stay), and a route pre-planned during CableTakeoff is used when the path starts within this distance of the take-off's frozen target (else it is planned again) (m). 0 disables both. Runtime-editable; read at every path start.
+    mission_end_arrival_distance_m:
+      type: float
+      value: 0.3
+      min: 0.05
+      max: 1.0
+      description: The mission's final maneuver (FollowWaypointPath mission_end_arrival, Leave Cable's return to the initial position) completes within this distance of its endpoint once the path has been streamed to its end; PX4 Hold takes over (m). Stops near the line keep reached_position_euclidean_distance_threshold and the settle. Runtime-editable.
+    mission_end_arrival_max_speed_m_s:
+      type: float
+      value: 0.2
+      min: 0.05
+      max: 0.5
+      description: The mission's final maneuver completes only below this speed (m/s), with mission_end_arrival_distance_m. Runtime-editable.
     generate_trajectories_poll_period_ms:
       type: int
       value: 5
@@ -509,28 +742,22 @@ control:
       min: /control/maneuver_controller/generate_trajectories_poll_period_ms
       max: 5000
       constant: true
-    fly_to_position_use_mpc:
-      type: bool
-      value: false
-    fly_to_object_use_mpc:
-      type: bool
-      value: false
     fly_to_object_target_low_pass_time_constant_s:
       type: float
       value: 1.0
       min: 0.0
       max: 10.0
-    cable_landing_use_mpc:
-      type: bool
-      value: true
-    cable_takeoff_use_mpc:
-      type: bool
-      value: true
-    cable_landing_target_upwards_velocity:
+    fly_to_object_target_loss_grace_s:
       type: float
       value: 0.5
       min: 0.0
       max: 5.0
+    object_min_standoff_m:
+      type: float
+      value: 0.5
+      min: 0.0
+      max: /behavior/target_cable_distance
+      description: Fly-to-object and hover-by-object refuse a target closer to the object than this (the length of the target's target_transform translation); a zero transform would put the aircraft on the object. At most /behavior/target_cable_distance, the mission trees' stand-off. Read at every goal.
   dt:
     type: float
     value: 0.2
@@ -538,249 +765,6 @@ control:
     max: 0.5
     constant: true
   trajectory_generator:
-    MPC_N:
-      type: int
-      value: 10
-      min: 10
-      max: 10
-      constant: true
-    MPC_use_state_feedback:
-      type: bool
-      value: false
-    position_MPC_vx_max:
-      type: float
-      value: 1.5
-      min: 0.1
-      max: 5.0
-    position_MPC_vy_max:
-      type: float
-      value: 1.5
-      min: 0.1
-      max: 5.0
-    position_MPC_vz_max:
-      type: float
-      value: 3.0
-      min: 0.1
-      max: 5.0
-    position_MPC_ax_max:
-      type: float
-      value: 0.25
-      min: 0.1
-      max: 5.0
-    position_MPC_ay_max:
-      type: float
-      value: 0.25
-      min: 0.1
-      max: 5.0
-    position_MPC_az_max:
-      type: float
-      value: 0.25
-      min: 0.1
-      max: 5.0
-    position_MPC_wx:
-      type: float
-      value: 1.1
-      min: 0.0
-    position_MPC_wy:
-      type: float
-      value: 1.1
-      min: 0.0
-    position_MPC_wz:
-      type: float
-      value: 1.1
-      min: 0.0
-    position_MPC_wvx:
-      type: float
-      value: 0.9
-      min: 0.0
-    position_MPC_wvy:
-      type: float
-      value: 0.9
-      min: 0.0
-    position_MPC_wvz:
-      type: float
-      value: 0.9
-      min: 0.0
-    position_MPC_wax:
-      type: float
-      value: 0.1
-      min: 0.0
-    position_MPC_way:
-      type: float
-      value: 0.1
-      min: 0.0
-    position_MPC_waz:
-      type: float
-      value: 0.1
-      min: 0.0
-    position_MPC_wjx:
-      type: float
-      value: 0.05
-      min: 0.0
-    position_MPC_wjy:
-      type: float
-      value: 0.05
-      min: 0.0
-    position_MPC_wjz:
-      type: float
-      value: 0.05
-      min: 0.0
-    cable_landing_MPC_vx_max:
-      type: float
-      value: 0.2
-      min: 0.1
-      max: 5.0
-    cable_landing_MPC_vy_max:
-      type: float
-      value: 0.2
-      min: 0.1
-      max: 5.0
-    cable_landing_MPC_vz_max:
-      type: float
-      value: 0.2
-      min: 0.1
-      max: 5.0
-    cable_landing_MPC_ax_max:
-      type: float
-      value: 0.2
-      min: 0.1
-      max: 5.0
-    cable_landing_MPC_ay_max:
-      type: float
-      value: 0.2
-      min: 0.1
-      max: 5.0
-    cable_landing_MPC_az_max:
-      type: float
-      value: 0.2
-      min: 0.1
-      max: 5.0
-    cable_landing_MPC_wx:
-      type: float
-      value: 15.0
-      min: 0.0
-    cable_landing_MPC_wy:
-      type: float
-      value: 15.0
-      min: 0.0
-    cable_landing_MPC_wz:
-      type: float
-      value: 5.0
-      min: 0.0
-    cable_landing_MPC_wvx:
-      type: float
-      value: 2.0
-      min: 0.0
-    cable_landing_MPC_wvy:
-      type: float
-      value: 2.0
-      min: 0.0
-    cable_landing_MPC_wvz:
-      type: float
-      value: 1.0
-      min: 0.0
-    cable_landing_MPC_wax:
-      type: float
-      value: 0.01
-      min: 0.0
-    cable_landing_MPC_way:
-      type: float
-      value: 0.01
-      min: 0.0
-    cable_landing_MPC_waz:
-      type: float
-      value: 0.01
-      min: 0.0
-    cable_landing_MPC_wjx:
-      type: float
-      value: 0.1
-      min: 0.0
-    cable_landing_MPC_wjy:
-      type: float
-      value: 0.1
-      min: 0.0
-    cable_landing_MPC_wjz:
-      type: float
-      value: 0.1
-      min: 0.0
-    cable_takeoff_MPC_vx_max:
-      type: float
-      value: 2.0
-      min: 0.1
-      max: 5.0
-    cable_takeoff_MPC_vy_max:
-      type: float
-      value: 2.0
-      min: 0.1
-      max: 5.0
-    cable_takeoff_MPC_vz_max:
-      type: float
-      value: 2.0
-      min: 0.1
-      max: 5.0
-    cable_takeoff_MPC_ax_max:
-      type: float
-      value: 1.0
-      min: 0.1
-      max: 5.0
-    cable_takeoff_MPC_ay_max:
-      type: float
-      value: 1.0
-      min: 0.1
-      max: 5.0
-    cable_takeoff_MPC_az_max:
-      type: float
-      value: 1.0
-      min: 0.1
-      max: 5.0
-    cable_takeoff_MPC_wx:
-      type: float
-      value: 1.0
-      min: 0.0
-    cable_takeoff_MPC_wy:
-      type: float
-      value: 1.0
-      min: 0.0
-    cable_takeoff_MPC_wz:
-      type: float
-      value: 10.0
-      min: 0.0
-    cable_takeoff_MPC_wvx:
-      type: float
-      value: 1.0
-      min: 0.0
-    cable_takeoff_MPC_wvy:
-      type: float
-      value: 1.0
-      min: 0.0
-    cable_takeoff_MPC_wvz:
-      type: float
-      value: 1.0
-      min: 0.0
-    cable_takeoff_MPC_wax:
-      type: float
-      value: 0.01
-      min: 0.0
-    cable_takeoff_MPC_way:
-      type: float
-      value: 0.01
-      min: 0.0
-    cable_takeoff_MPC_waz:
-      type: float
-      value: 0.01
-      min: 0.0
-    cable_takeoff_MPC_wjx:
-      type: float
-      value: 0.1
-      min: 0.0
-    cable_takeoff_MPC_wjy:
-      type: float
-      value: 0.1
-      min: 0.0
-    cable_takeoff_MPC_wjz:
-      type: float
-      value: 0.1
-      min: 0.0
     cable_aware_grid_resolution_m:
       type: float
       value: 0.5
@@ -801,6 +785,12 @@ control:
       value: 50000
       min: 1000
       max: 500000
+    cable_aware_planning_time_limit_s:
+      type: float
+      value: 5.0
+      min: 0.5
+      max: 60.0
+      description: The longest a cable-aware fly-to may plan before its flight starts. The vehicle holds where planning began (or the predecessor's rest command) meanwhile; a plan that takes longer fails the goal with its duration, and the maneuver controller fails the goal when no answer arrives 2 s after this limit. Read at every plan.
   trajectory_interpolator:
     interpolation_avg_velocity_m_s:
       type: float
@@ -817,6 +807,18 @@ control:
       value: 1.0
       min: 0.05
       max: 5.0
+    interpolation_max_up_velocity_m_s:
+      type: float
+      value: 1.0
+      min: 0.05
+      max: 5.0
+      description: Largest climb speed of a planned reference (FlyToPosition, FollowWaypointPath, CableAware). Keep it below the profile's PX4 MPC_Z_VEL_MAX_UP; Core caps it further to 90 % of the runtime profile's PX4 baseline.
+    interpolation_max_down_velocity_m_s:
+      type: float
+      value: 0.8
+      min: 0.05
+      max: 5.0
+      description: Largest descent speed of a planned reference. Keep it below the profile's PX4 MPC_Z_VEL_MAX_DN; Core caps it further to 90 % of the runtime profile's PX4 baseline.
     interpolation_max_acceleration_m_s2:
       type: float
       value: 0.5
@@ -844,11 +846,12 @@ control:
       max: 20
 payload:
   charger_gripper:
-    gripper_command_only:
+    status_feedback:
       type: bool
-      value: false
+      value: true
       constant: true
-    gripper_command_interface:
+      description: The board sends status frames (protocol 2.1, board firmware 2.1). false only for a gripper wired without feedback (GPIO, or commands only); then the commanded state stands in for the board's.
+    command_interface:
       type: string
       value: serial
       options:
@@ -859,27 +862,21 @@ payload:
       type: int
       value: 0
       constant: true
+      description: GPIO command interface only, the pin level for open (0 low, else high). The serial interface always writes the protocol's two-byte open command.
     gripper_close_command:
       type: int
       value: 1
       constant: true
-    gripper_command_complete_poll_interval_ms:
-      type: int
-      value: 100
-      min: 1
-    gripper_command_complete_timeout_ms:
-      type: int
-      value: 1000
-      min: 1
-    charger_gripper_serial_port:
+      description: GPIO command interface only, the pin level for close (0 low, else high). The serial interface always writes the protocol's two-byte close command.
+    serial_port:
       type: string
-      value: /dev/charger
+      value: /dev/iii/charger-gripper
       constant: true
-    charger_gripper_serial_baudrate:
+    serial_baudrate:
       type: int
       value: 115200
       constant: true
-    charger_gripper_serial_timeout:
+    serial_timeout:
       type: float
       value: 0.1
       min: 0.01
@@ -887,8 +884,9 @@ payload:
     gripper_command_serial_period_ms:
       type: int
       value: 500
+      constant: true
       min: 1
-    charger_gripper_rpi_gpio_pin:
+    gpio_pin:
       type: int
       value: 17
       constant: true
@@ -896,66 +894,39 @@ payload:
     status_timer_period_ms:
       type: int
       value: 10
+      constant: true
       min: 1
-    status_message_first_byte:
-      type: int
-      value: 250
-      constant: true
-    status_message_last_byte:
-      type: int
-      value: 252
-      constant: true
-    status_message_length:
-      type: int
-      value: 9
-      constant: true
-    status_message_battery_voltage_start_index:
-      type: int
-      value: 1
-      constant: true
-    status_message_battery_voltage_length:
-      type: int
-      value: 2
-      constant: true
-    status_message_charging_power_start_index:
-      type: int
-      value: 3
-      constant: true
-    status_message_charging_power_length:
-      type: int
-      value: 2
-      constant: true
-    status_message_charger_status_index:
-      type: int
-      value: 5
-      constant: true
-    status_message_charger_operating_mode_index:
-      type: int
-      value: 6
-      constant: true
-    status_message_gripper_status_index:
-      type: int
-      value: 7
-      constant: true
-    battery_voltage_avg_filter_size:
+    battery_voltage_average_frames:
       type: int
       value: 10
+      constant: true
       min: 1
-    charging_power_avg_filter_size:
+      description: Battery voltage moving average over this many status frames (the board sends instantaneous values).
+    charging_power_average_frames:
       type: int
       value: 10
+      constant: true
       min: 1
+      description: Charging power moving average over this many status frames (the board sends the instantaneous power); 1 publishes every frame's power.
+    board_threshold_high_mode3_mode1:
+      type: int
+      value: 2120
+      min: max(1948, /payload/charger_gripper/board_threshold_low_mode3_mode1)
+      max: 4095
+      description: "Board parameter 1 (protocol 2.1), THRESHOLD_HIGH_MODE3_MODE1, raw 12-bit ADC: in the high P&O phase the board reports the gripper closed when the sensed core current is above it. 1948-4095 and at least the low threshold (the board refuses otherwise). The driver writes it to the board at start, after a board restart and on every change, in any gripper state. Check the sensed current with no conductor before tuning: a threshold on the wrong side of the zero-current level (about 2048) reports closed without line current."
+    board_threshold_low_mode3_mode1:
+      type: int
+      value: 2000
+      min: 0
+      max: min(2148, /payload/charger_gripper/board_threshold_high_mode3_mode1)
+      description: "Board parameter 2 (protocol 2.1), THRESHOLD_LOW_MODE3_MODE1, raw 12-bit ADC: the low P&O phase's threshold. 0-2148 and at most the high threshold."
+    board_charger_power_threshold:
+      type: int
+      value: 50
+      min: 10
+      max: 1000
+      description: "Board parameter 3 (protocol 2.1), CHARGER_POWER_THRES, W x 10 (50 = 5.0 W): in mode 2 the board reports charging and the gripper closed at or above this charging power. 10-1000 (1.0-100.0 W)."
 mission:
-  rosbag_recorder:
-    artifact_root:
-      type: string
-      value: /tmp/iii_drone/rosbags
-      description: Root directory for all manual and mission rosbag recordings.
-      constant: true
-  mission_specification_file:
-    type: string
-    value: $MISSION_SPECIFICATION_DIR/mission_specification.yaml
-    constant: true
   use_nans_when_hovering:
     type: bool
     value: true
@@ -1150,11 +1121,29 @@ behavior:
     value: 0.0
     min: -3.1415
     max: 3.1415
+  cable_release_push_acceleration:
+    type: float
+    value: 3.0
+    min: 0.5
+    max: 6.0
+    description: Fallback upward acceleration (m/s^2) of the push that holds the vehicle against the cable while the gripper opens, used when no hover thrust was measured in free flight (Core then warns). PX4 turns it into thrust = MPC_THR_HOVER * (1 + a/g), so its force relies on a tuned hover thrust.
   top_clearance_m:
     type: float
     value: 2.0
     min: 0.5
     max: 5.0
+  top_crossing_sag_ratio:
+    type: float
+    value: 0.04
+    min: 0.0
+    max: 0.2
+    description: How much higher than its stored overview height the top conductor may be anywhere in its span (sag, attachments of different heights), as a fraction of the pylon span from the stored pylon overview. The over-the-top crossing is planned top_clearance_m above the stored top line plus this allowance.
+  top_crossing_unknown_span_sag_m:
+    type: float
+    value: 1.5
+    min: 0.0
+    max: 5.0
+    description: Height (m) the top conductor may rise above its stored overview height when no two-pylon overview gives the span, or the stored line lies outside it; added to the over-the-top crossing like the span-scaled allowance.
   horizontal_clearance_m:
     type: float
     value: 2.0
@@ -1170,6 +1159,29 @@ behavior:
     value: 3.0
     min: 0.5
     max: 5.0
+    description: Half-width (m) of the corridor band, measured across the corridor from the band centre (the middle of the stored conductors' full sideways spread, which a few centimetres of overview noise move by at most as much). A start within it is inside the corridor; the boundary waypoint lies outside it by the horizontal clearance from the outer conductor, and at least by the blend radius plus twice the arrival tolerance.
+  gripper_alignment_corridor_tolerance_rad:
+    type: float
+    value: 0.35
+    min: 0.05
+    max: 1.0
+    description: GetGripperAlignmentYaw never takes a live cable axis further than this from the corridor axis; the mission holds the yaw and re-detects instead.
+  pl_mapper_start_on_departure:
+    type: bool
+    value: true
+    description: "Reach Cable: start the powerline mapper (with a reset) when the departure route begins, so it holds the lines on arrival under the conductor, and keep that map at the staging position. False: start it at the staging position with a reset (the behavior before 2026-12-14). Read at each start."
+  cable_landing_max_attempts:
+    type: int
+    value: 3
+    min: 1
+    max: 10
+    description: "Reach Cable: the total number of CableLanding attempts, the first included. After a failed attempt the release decision opens the gripper, the aircraft flies back to the staging position under the cable (FlyToObject) and lands again with a verified CLOSE; after the last failed attempt it flies to the staging position and the mode fails into Hold there. Read at each decision."
+  cable_landing_release_confirm_timeout_s:
+    type: float
+    value: 5.0
+    min: 1.5
+    max: 30.0
+    description: "Reach Cable, after a failed CableLanding, bounds two waits (s), each read at every tick. (1) With the board reporting CLOSED (or no fresh frame): the wait for PX4 to confirm the aircraft hovers on its own thrust (armed, airborne, at least 0.8 x hover thrust for 1 s) before the gripper opens; an OPEN from the board opens at once. (2) After the OPEN: the wait for the board to confirm the release (fresh OPEN frames over a board period) before the aircraft flies back to the staging position. When either elapses, no further attempt is made and the mode fails into Hold where the aircraft is (in (1) without opening the gripper)."
 tf:
   world_frame_id:
     type: string

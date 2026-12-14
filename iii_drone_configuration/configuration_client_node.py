@@ -6,15 +6,10 @@
 
 import rclpy
 from rclpy.node import Node
-from rcl_interfaces.msg import ParameterEvent, SetParametersResult
-from rclpy.parameter import Parameter, ParameterValue
 
-import os
 import yaml
-from datetime import datetime
-from threading import Thread, Lock, Semaphore
+from threading import Thread, Lock
 import time
-import yaml
 
 from iii_drone_interfaces.srv import GetParameterYaml, GetDeclaredParameters, SaveParameters, GetParameterFiles, LoadParameters, SetParameterFromGC, GetCurrentParameterFile, SetCurrentParameterFileAsDefault
 
@@ -932,7 +927,8 @@ def main(args=None):
     
     node = ConfigurationClient()
     
-    executor = rclpy.executors.MultiThreadedExecutor()
+    # One thread: service calls wait on the TUI's thread, never in a callback.
+    executor = rclpy.executors.SingleThreadedExecutor()
     executor.add_node(node)
     
     thread = Thread(target=executor.spin)
@@ -947,7 +943,7 @@ def main(args=None):
         app = ConfigurationClientApp(node)
         app.run()
         
-    except KeyboardInterrupt:
+    except KeyboardInterrupt:  # silent: a shutdown ends the spin
         pass
     
     if rclpy.ok():

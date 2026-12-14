@@ -133,9 +133,9 @@ PYBIND11_MODULE(_native, m)
                 allow_constant_override
             );
         })
-        .def("validate_parameter_map", [](const PythonConfiguratorCore & self, py::dict candidate_values, bool allow_constant_override) {
-            self.ValidateParameterMap(PythonDictToParameterMap(candidate_values), allow_constant_override);
-        })
+        .def("validate_parameter_map", [](const PythonConfiguratorCore & self, py::dict candidate_values, bool allow_constant_override, std::vector<std::string> first_names) {
+            self.ValidateParameterMap(PythonDictToParameterMap(candidate_values), allow_constant_override, first_names);
+        }, py::arg("candidate_values"), py::arg("allow_constant_override"), py::arg("first_names") = std::vector<std::string>{})
         .def("managed_parameter_names", [](const PythonConfiguratorCore & self) {
             return self.managed_parameter_names();
         })
