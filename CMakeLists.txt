@@ -15,6 +15,26 @@ if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   add_compile_options(-Wall -Wextra -Wpedantic)
 endif()
 
+# The runtime (SIM, HIL and the Pi's cross-build) is a Debug build, and GCC's
+# default for it is -O0. Unoptimized, the nodes' own code (the rclcpp, Eigen
+# and std templates instantiated here, the executor, the adapters) cost about
+# as much CPU as the DDS traffic they handle: on 2026-12-14 the Pi's idle
+# started stack took 42 % of its four cores, led by the mission executor and
+# the maneuver controller (docs/build-and-environments.md). Debug builds keep
+# their debug info and assertions (no NDEBUG) and are optimized: -O2, frame
+# pointers kept for profiling (perf), and -ffp-contract=off so floating-point
+# results stay those of the unoptimized build (no fused multiply-add on the
+# Pi's ARM64).
+option(III_DRONE_OPTIMIZE_DEBUG
+  "Optimize Debug builds (-O2, debug info and assertions kept)" ON)
+if(III_DRONE_OPTIMIZE_DEBUG AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  add_compile_options(
+    "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CXX>>:-O2>"
+    "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CXX>>:-fno-omit-frame-pointer>"
+    "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CXX>>:-ffp-contract=off>"
+  )
+endif()
+
 if(NOT DEFINED CMAKE_SUPPRESS_DEVELOPER_WARNINGS)
      set(CMAKE_SUPPRESS_DEVELOPER_WARNINGS 1 CACHE INTERNAL "No dev warnings")
 endif()
