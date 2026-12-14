@@ -161,6 +161,24 @@ control:
       min: 0.0
       max: 10.0
       description: The ground estimate is where the vehicle last rested disarmed on the ground, off the cable (Core has no terrain model). A rest after a flight more than this above the estimate is not learned as ground, because the vehicle is then on a conductor, a pylon or a structure (a PX4 Land onto it); the estimate keeps the ground it had and the maneuver controller logs a WARN with the rest. A lower rest, or a rest the vehicle was carried to by hand without arming, is always learned. In metres; 0 learns every rest off the cable (the rule before 2026-12-12).
+    hover_thrust_meter_max_speed:
+      type: float
+      value: 0.3
+      min: 0.05
+      max: 1.0
+      description: The hover thrust meter counts free flight as steady while the vehicle is slower than this (m/s). Outdoors in wind 0.1 m/s is never held (field 2026-12-14). Runtime-editable; read at every sample.
+    hover_thrust_meter_max_vertical_speed:
+      type: float
+      value: 0.15
+      min: 0.02
+      max: 0.5
+      description: The hover thrust meter counts free flight as steady while the vertical speed is below this (m/s). Runtime-editable; read at every sample.
+    hover_thrust_meter_min_steady_s:
+      type: float
+      value: 1.0
+      min: 0.3
+      max: 5.0
+      description: How long steady free flight must last before the hover thrust meter takes its mean thrust as the hover thrust (s). Without a measurement the cable landing and HoverOnCable size the push from PX4's own hover thrust. Runtime-editable; read at every sample.
     landed_altitude_threshold:
       type: float
       value: 0.1
@@ -269,6 +287,12 @@ control:
       min: 1.05
       max: 1.8
       description: Cable push thrust as a multiple of the hover thrust measured in free flight before the cable landing; the push acceleration is sized from it and the hover thrust PX4 assumes, so an untuned MPC_THR_HOVER does not change the push force. Runtime-editable; read at the start of each cable landing and each push of HoverOnCable.
+    hover_on_cable_push_thrust_over_hover:
+      type: float
+      value: 1.1
+      min: 1.02
+      max: 1.8
+      description: HoverOnCable's push (the Leave Cable pre-release push) as a multiple of the hover thrust measured in free flight (else PX4's own), separate from the landing's cable_push_thrust_over_hover. Runtime-editable; read at each push of HoverOnCable.
     cable_push_max_thrust:
       type: float
       value: 0.95
@@ -682,6 +706,12 @@ control:
       value: 0.10
       min: 0.05
       max: 0.25
+    cable_takeoff_reached_hold_s:
+      type: float
+      value: 0.5
+      min: 0.0
+      max: 3.0
+      description: How long CableTakeoff must hold its clearance target (within cable_takeoff_reached_pose_norm_threshold, tracking) before it succeeds (s). Runtime-editable; read at every evaluation.
     generate_trajectories_poll_period_ms:
       type: int
       value: 5
@@ -1118,6 +1148,10 @@ behavior:
     min: 0.05
     max: 1.0
     description: GetGripperAlignmentYaw never takes a live cable axis further than this from the corridor axis; the mission holds the yaw and re-detects instead.
+  pl_mapper_start_on_departure:
+    type: bool
+    value: true
+    description: "Reach Cable: start the powerline mapper (with a reset) when the departure route begins, so it holds the lines on arrival under the conductor, and keep that map at the staging position. False: start it at the staging position with a reset (the behavior before 2026-12-14). Read at each start."
   cable_landing_max_attempts:
     type: int
     value: 3

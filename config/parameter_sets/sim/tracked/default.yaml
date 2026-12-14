@@ -47,6 +47,9 @@
     /control/maneuver_controller/ground_estimate_window_size: 10
     /control/maneuver_controller/ground_estimate_update_period_ms: 50
     /control/maneuver_controller/ground_estimate_max_rise_m: 1.0
+    /control/maneuver_controller/hover_thrust_meter_max_speed: 0.1
+    /control/maneuver_controller/hover_thrust_meter_max_vertical_speed: 0.05
+    /control/maneuver_controller/hover_thrust_meter_min_steady_s: 1.5
     /control/maneuver_controller/landed_altitude_threshold: 0.1
     /control/maneuver_controller/on_cable_max_euc_distance: 0.1
     /control/maneuver_controller/combined_drone_awareness_pub_period_ms: 500
@@ -68,6 +71,7 @@
     /control/maneuver_controller/cable_push_jerk: 1.0
     /control/maneuver_controller/cable_push_start_timeout_s: 8.0
     /control/maneuver_controller/cable_push_thrust_over_hover: 1.3
+    /control/maneuver_controller/hover_on_cable_push_thrust_over_hover: 1.3
     /control/maneuver_controller/cable_push_max_thrust: 0.95
     # The cable landing's rise guard ends the latch push (ramp down to
     # hover); it never fails the landing by itself.
@@ -164,6 +168,7 @@
     /control/maneuver_controller/cable_hold_check_max_reentries: 2
     /control/maneuver_controller/cable_takeoff_max_target_cable_distance: 2.0
     /control/maneuver_controller/cable_takeoff_reached_pose_norm_threshold: 0.15
+    /control/maneuver_controller/cable_takeoff_reached_hold_s: 1.5
     /control/maneuver_controller/generate_trajectories_poll_period_ms: 5
     /control/maneuver_controller/generate_trajectories_timeout_ms: 1000
     /control/maneuver_controller/fly_to_object_target_low_pass_time_constant_s: 1.0
@@ -267,6 +272,7 @@
     /behavior/gripper_alignment_corridor_tolerance_rad: 0.35
     # Reach Cable: CableLanding attempts in total, and the wait for own-thrust
     # hover before a gripper the board reports CLOSED opens after a failure.
+    /behavior/pl_mapper_start_on_departure: false
     /behavior/cable_landing_max_attempts: 3
     /behavior/cable_landing_release_confirm_timeout_s: 5.0
     /tf/world_frame_id: world
