@@ -62,7 +62,7 @@ def test_cable_takeoff_pose_norm_threshold_is_profile_scoped_and_consistent():
     assert "reference.yaw()" in metric
     assert "CableTakeoffPoseNorm(state, target_reference)" in success
     assert PARAMETER in success
-    assert "std::chrono::milliseconds(1500)" in success
+    assert "/control/maneuver_controller/cable_takeoff_reached_hold_s" in success
     assert "CableTakeoffPoseNorm(stopped_state, *target_reference_)" in rebase
     assert "CableTakeoffPoseNorm(state, target_reference)" in failure
     assert PARAMETER in failure
