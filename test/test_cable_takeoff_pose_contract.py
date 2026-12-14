@@ -102,7 +102,7 @@ def test_source_configuration_contract_authenticates_updated_cable_takeoff_value
         "tracked_defaults/real/default.yaml",
         "tracked_defaults/sim/default.yaml",
     }
-    for profile, expected in (("real", 0.15), ("sim", 0.15)):
+    for profile, expected in (("real", 0.25), ("sim", 0.15)):
         tracked_set = result.contract.default_set(profile)
         values = yaml.safe_load((root / tracked_set.path).read_text())["/**"]["ros__parameters"]
         assert values[PARAMETER] == expected
