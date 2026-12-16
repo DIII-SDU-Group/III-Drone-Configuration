@@ -1091,6 +1091,12 @@ cable_charging:
     value: 10.0
     min: 0.0
     max: 3600.0
+  stop_battery_voltage_v:
+    type: float
+    value: 0.0
+    min: 0.0
+    max: 25.2
+    description: "Cable Charging ends once a fresh battery voltage from the charger board (/payload/charger_gripper/battery_voltage, at most /inspection_demo/battery_topic_timeout_s old) is at or above this, after the minimum stay, even before the board reports fully charged (25.20 V, firmware). 0 disables it: charging ends only on the board's full, Leave or a Stay release. Read at every check."
 behavior:
   server_timeout_ms:
     type: int
