@@ -1,6 +1,6 @@
 {
   "schema": "iii.configuration-package/v1",
-  "manifest_id": "265dddb1a7244e5828c2fe287ed16b6c6a58cd16ec73e3de0800fd379f850a68",
+  "manifest_id": "ed46e35d8b9c6ceade6b261394d75cec18f2fdb3162618bad1d67341d668a61d",
   "package_version": "2.2.0",
   "configuration_schema_version": 1,
   "compatibility": {
@@ -36,7 +36,7 @@
     },
     {
       "path": "tracked_defaults/real/default.yaml",
-      "sha256": "1a56641c6dbf8a56c46e6828f21726cd86e3424b54e0c13d77fd337ffdf87df7"
+      "sha256": "df94a90ae6e86b435a7f06f166b6601a92f05e4d6227249755973a5fce0fe7cd"
     },
     {
       "path": "tracked_defaults/sim/default.yaml",
@@ -49,7 +49,7 @@
       "set_id": "default",
       "default": true,
       "path": "tracked_defaults/real/default.yaml",
-      "sha256": "1a56641c6dbf8a56c46e6828f21726cd86e3424b54e0c13d77fd337ffdf87df7"
+      "sha256": "df94a90ae6e86b435a7f06f166b6601a92f05e4d6227249755973a5fce0fe7cd"
     },
     {
       "profile": "sim",

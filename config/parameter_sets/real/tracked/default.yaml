@@ -70,7 +70,7 @@
     /control/maneuver_controller/maneuver_completion_token_acquisition_timeout_s: 0.1
     /control/maneuver_controller/use_nans_when_hovering: true
     /control/maneuver_controller/no_maneuver_idle_cnt_s: 5.0
-    /control/maneuver_controller/hover_by_object_max_euc_dist: 0.25
+    /control/maneuver_controller/hover_by_object_max_euc_dist: 0.5
     /control/maneuver_controller/hover_on_cable_default_z_velocity: 0.1
     /control/maneuver_controller/hover_on_cable_default_yaw_rate: 0.0
     /control/maneuver_controller/cable_push_takeoff_request_acceleration: 0.2
@@ -239,7 +239,7 @@
     /mission/bypass_battery_checks: false
     /inspection_demo/inspection_clearance_m: 3.0
     /inspection_demo/pylon_end_clearance_m: 3.0
-    /inspection_demo/pylon_structure_extent_m: 3.0
+    /inspection_demo/pylon_structure_extent_m: 0.0
     /inspection_demo/max_pylon_powerline_direction_mismatch_rad: 0.35
     /inspection_demo/pylon_span_margin_m: 0.5
     # The charger/gripper board sends one status frame per second (expected,
@@ -247,7 +247,7 @@
     /inspection_demo/battery_topic_timeout_s: 3.5
     /inspection_demo/battery_check_retry_count: 3
     /inspection_demo/battery_check_retry_interval_s: 0.2
-    /inspection_demo/battery_voltage_threshold_v: 23.0
+    /inspection_demo/battery_voltage_threshold_v: 22.2
     /inspection_demo/battery_voltage_debounce_s: 2.0
     /cable_charging/minimum_stay_on_cable_s: 10.0
     /cable_charging/stop_battery_voltage_v: 24.9

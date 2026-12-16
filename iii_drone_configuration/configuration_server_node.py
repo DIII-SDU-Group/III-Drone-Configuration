@@ -192,7 +192,10 @@ def _held_write_service(operation: str, reason: str, *, ground_only):
 
         @functools.wraps(callback)
         def wrapper(self, request, response):
-            holds = getattr(self, "arming_holds", None)
+            # Field 2026-12-16 (user): configuration writes never hold
+            # arming, whatever their kind; the vehicle-state and mission
+            # gates of each write stay.
+            holds = None
             if holds is None:
                 return written(self, request, response)
             try:
