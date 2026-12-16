@@ -2,13 +2,21 @@
 
 III's arming authority (``arming_authority`` in III-Drone-Mission, a boot
 service of the system daemon) has PX4 deny arming while any hold is active.
-The configuration server holds arming around every write it serves, so the
-aircraft is never armed on a half-written parameter set, whoever asks: the
-GUI and ``iii`` through the Runtime API, a calibration's persist, the
-parameter cold restart's activation, ``iii config sync``, the MCP and a plain
-``ros2 service call``.
+The configuration server holds arming around every *ground-only* write it
+serves (a snapshot load, the default sync, a boot-only value, the activation
+of pending boot values, or a batch with a boot-only value), so the aircraft
+is never armed on a half-written parameter set, whoever asks: the GUI and
+``iii`` through the Runtime API, the parameter cold restart's activation,
+``iii config sync``, the MCP and a plain ``ros2 service call``.
 
-Every write gets its own hold (owner
+A *live* write (runtime-changeable values only) holds nothing: it is allowed
+during an active mission or Custom Operation (tuning without ending the
+mission), and the mission arms the vehicle itself (Leave Cable arms on the
+cable); a hold must never deny that arm. A live value is taken by its node
+when the node next reads it, so arming on a live value being written is no
+different from arming just before or after the write.
+
+Every ground-only write gets its own hold (owner
 ``configuration_server/<service>/<n>``), so two writes never release each
 other's hold. A hold is refreshed every ``REFRESH_S`` with a ttl of
 ``TTL_S`` and ends at ``WRITE_HOLD_TIMEOUT_S`` even if the write never
@@ -17,15 +25,10 @@ daemon's: PX4 asks its external arming checks every 3 s, so an arm in the
 first seconds of a write can still pass.
 
 When the authority is unreachable (no fresh status on
-``/arming_authority/status``, or its hold service not available):
-
-- a *ground-only* write (a snapshot load, the default sync, a boot-only value,
-  the activation of pending boot values, or a batch with a boot-only value)
-  waits up to ``REACHABLE_WAIT_S`` for it, then is refused and changes
-  nothing: these writes are made disarmed and landed, where the hold matters;
-- a *live* write (runtime-changeable values only) runs, with a WARN: live
-  tuning in PX4 Hold must never be blocked (D10), and in flight a hold changes
-  nothing anyway.
+``/arming_authority/status``, or its hold service not available), a
+ground-only write waits up to ``REACHABLE_WAIT_S`` for it, then is refused
+and changes nothing: these writes are made disarmed and landed, where the
+hold matters.
 """
 
 from __future__ import annotations

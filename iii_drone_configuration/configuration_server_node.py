@@ -176,13 +176,15 @@ def _write_service(callback):
 
 
 def _held_write_service(operation: str, reason: str, *, ground_only):
-    """A write that holds arming at III's arming authority while it runs (arming audit D2).
+    """A ground-only write holds arming at III's arming authority while it runs (arming audit D2).
 
     ``ground_only`` (a bool, or a function of the server and the request): a
-    write made only disarmed and landed. With the authority unreachable it
-    waits up to ``REACHABLE_WAIT_S`` for it, then is refused and changes
-    nothing; a live write runs with a WARN instead (live tuning in PX4 Hold is
-    never blocked). See ``arming_hold``.
+    write made only disarmed and landed. It holds arming while it runs; with
+    the authority unreachable it waits up to ``REACHABLE_WAIT_S`` for it, then
+    is refused and changes nothing. A live write (runtime-changeable values
+    only) holds nothing: it may run during an active mission or Custom
+    Operation, which arms the vehicle itself (Leave Cable arms on the cable),
+    and a hold must never deny that arm. See ``arming_hold``.
     """
 
     def decorate(callback):
@@ -196,20 +198,20 @@ def _held_write_service(operation: str, reason: str, *, ground_only):
             try:
                 ground = bool(ground_only(self, request)) if callable(ground_only) else bool(ground_only)
             except Exception:
-                ground = False
-            unreachable = holds.wait_reachable(arming_hold.REACHABLE_WAIT_S if ground else 0.0)
+                ground = False  # an unreadable request changes nothing
+            if not ground:
+                # A live write never holds arming: it may run in a mission,
+                # whose own arm (Leave Cable) a hold would deny.
+                return written(self, request, response)
+            unreachable = holds.wait_reachable(arming_hold.REACHABLE_WAIT_S)
             if unreachable is not None:
-                if ground:
-                    response.success = False
-                    response.message = (
-                        f"arming cannot be held for this write: {unreachable}; nothing was changed. "
-                        "Boot III ('iii system boot') and try again"
-                    )
-                    self.get_logger().warning(f"{operation} refused: {response.message}")
-                    return response
-                self.get_logger().warning(
-                    f"{operation} runs without an arming hold (a live write is never blocked): {unreachable}"
+                response.success = False
+                response.message = (
+                    f"arming cannot be held for this write: {unreachable}; nothing was changed. "
+                    "Boot III ('iii system boot') and try again"
                 )
+                self.get_logger().warning(f"{operation} refused: {response.message}")
+                return response
             owner = holds.acquire(operation, reason)
             try:
                 return written(self, request, response)
@@ -669,7 +671,7 @@ class ConfigurationServer(Node):
 
     def _create_interfaces(self) -> None:
         """Every service, the reconcile timer and, last, the readiness heartbeat."""
-        # Every write holds arming at III's arming authority (arming_hold).
+        # Every ground-only write holds arming at III's arming authority (arming_hold).
         self.arming_holds = arming_hold.ConfigurationArmingHolds(
             self, callback_group=self.arming_cb_group
         )

@@ -1,10 +1,11 @@
-"""The configuration server holds arming around every write (arming audit D2).
+"""The configuration server holds arming around every ground-only write (arming audit D2).
 
-Every write path, whoever calls it (the GUI and ``iii`` through the Runtime
-API, a calibration's persist, the cold restart's activation, ``iii config
-sync``, the MCP, ``ros2 service call``): a hold of its own while it runs,
-released after, also when it fails. With the authority unreachable a
-ground-only write is refused and changes nothing; a live write runs.
+Every ground-only write path, whoever calls it (the GUI and ``iii`` through
+the Runtime API, the cold restart's activation, ``iii config sync``, the MCP,
+``ros2 service call``): a hold of its own while it runs, released after, also
+when it fails. With the authority unreachable it is refused and changes
+nothing. A live write holds nothing (it may run in a mission, which arms the
+vehicle itself) and runs whether the authority is reachable or not.
 """
 
 from types import SimpleNamespace
@@ -60,6 +61,10 @@ def _response(**fields):
 
 
 WRITES = {
+    "apply_configuration_transaction_boot_only": (
+        "apply_configuration_transaction_callback", "_execute_configuration_transaction",
+        lambda: (_batch("/control/immutable_name", "beta"), _response(result_json="")),
+    ),
     "apply_configuration_transaction": (
         "apply_configuration_transaction_callback", "_execute_configuration_transaction",
         lambda: (_batch("/control/gains/p", 2.0), _response(result_json="")),
@@ -84,14 +89,21 @@ WRITES = {
 }
 
 
-@pytest.mark.parametrize("operation", sorted(WRITES))
-def test_every_write_holds_arming_while_it_runs_and_releases_after(server, monkeypatch, operation):
+GROUND_ONLY = [
+    "apply_configuration_transaction_boot_only", "set_boot_parameter", "load_parameters", "sync_default_parameter_set",
+]
+LIVE = ["apply_configuration_transaction", "set_parameter_from_gc"]
+
+
+@pytest.mark.parametrize("operation", GROUND_ONLY)
+def test_every_ground_only_write_holds_arming_while_it_runs_and_releases_after(server, monkeypatch, operation):
     callback, inner, request = WRITES[operation]
     if operation == "sync_default_parameter_set":
         monkeypatch.setattr(server, "_parse_default_sync_request", lambda raw: {})
     seen = _observe(server, monkeypatch, inner)
     getattr(server, callback)(*request())
-    owner = f"configuration_server/{operation}/1"
+    service = operation.removesuffix("_boot_only")
+    owner = f"configuration_server/{service}/1"
     assert seen and owner in seen[0], seen
     assert server.arming_holds.active == {}
     assert server.arming_holds.log[-1] == ("release", owner)
@@ -109,12 +121,23 @@ def test_the_activation_of_pending_boot_values_holds_arming(server, monkeypatch)
     assert server.arming_holds.active == {}
 
 
+@pytest.mark.parametrize("operation", LIVE)
+def test_a_live_write_holds_nothing(server, monkeypatch, operation):
+    """A live write may run in a mission, which arms the vehicle itself (Leave Cable)."""
+    callback, inner, request = WRITES[operation]
+    ran = _observe(server, monkeypatch, inner)
+    getattr(server, callback)(*request())
+    assert ran == [{}]
+    assert server.arming_holds.log == [] and server.arming_holds.waited == []
+
+
 def test_a_write_that_fails_still_releases_its_hold(server, monkeypatch):
     def broken(*_args, **_kwargs):
         raise RuntimeError("node service timed out")
 
     monkeypatch.setattr(server, "_execute_configuration_transaction", broken)
-    response = server.apply_configuration_transaction_callback(*WRITES["apply_configuration_transaction"][2]())
+    response = server.apply_configuration_transaction_callback(
+        *WRITES["apply_configuration_transaction_boot_only"][2]())
     assert response.success is False and "timed out" in response.message
     assert server.arming_holds.active == {}
 
@@ -161,15 +184,15 @@ def test_a_batch_with_a_boot_only_value_is_ground_only(server, monkeypatch):
     assert ran == []
 
 
-@pytest.mark.parametrize("operation", ["apply_configuration_transaction", "set_parameter_from_gc"])
+@pytest.mark.parametrize("operation", LIVE)
 def test_a_live_write_runs_without_the_authority(server, monkeypatch, operation):
-    """D10: live tuning in PX4 Hold is never blocked; it runs (logged) unheld."""
+    """D10: live tuning (PX4 Hold or an active mission) is never blocked; it runs unheld."""
     callback, inner, request = WRITES[operation]
     server.arming_holds.reachable = False
     ran = _observe(server, monkeypatch, inner)
     getattr(server, callback)(*request())
     assert len(ran) == 1
-    assert server.arming_holds.waited == [0.0]
+    assert server.arming_holds.waited == [] and server.arming_holds.log == []
 
 
 # -- the client itself, without ROS -------------------------------------------------------
